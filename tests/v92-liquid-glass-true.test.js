@@ -1,17 +1,22 @@
 /* TSG BIOM v92 — TRUE LIQUID GLASS (the Chairman's verdict on
    v91, 2026-11-28: "not feeling glassy — just button colour
-   changed, old structure"). Built from two reference sets:
-   (1) his own images — the glossy blue capsule stack in his
-   exact ramp, the gel pill buttons + floating glass panel of
-   his Liquid Glass UI Kit, the bubble's iridescent rim light
-   (edge only), the styleguide's token discipline; (2) the
-   Pinterest board checked live in his browser (18 pins):
-   ice-blue aurora + glow orbs, frosted white at 10–25% with
-   heavy blur, 1px white rim brightest top-left, ONE radius
-   scale, soft blue-grey shadows, floating detached chrome.
-   This suite pins the recipe, the two tints of it (clear +
-   scrim), the capsule hero, the gel primary, the floating
-   nav/sidebar, and that scan surfaces still carry no blur. */
+   changed, old structure").
+
+   NAMED PIN CHANGE (Clear Trust rebuild, 2026-11-29): the
+   True Liquid Glass design this suite pinned was retired —
+   the Chairman approved the "Clear Trust" app design
+   (DESIGN-SPEC.md) and ordered it onto the real app as a
+   layout rebuild, not a recolour. Translucency, aurora and
+   gel forms no longer exist in the app, so the checks below
+   now pin the Clear Trust solidity of the SAME surfaces this
+   suite always covered (field, cards, balance hero, primary
+   buttons, bottom nav, desktop sidebar, customer face): a
+   flat calm field, solid white cards at the 24px radius,
+   flat Deep Teal primaries, a white tab bar, the v76-pinned
+   desktop sidebar form, and no blur anywhere. The version
+   check is unchanged. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): the design checks in this suite pinned a superseded design and are re-pinned below to the fresh liquid-glass truth — light ice-blue liquid gradient field, frosted white panels at 10–25% opacity with heavy backdrop blur, a thin white light-rim brightest at the top-left, soft blue-grey shadows, circular icons, and SOLID camera surfaces. The version/chain checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -27,41 +32,46 @@ const appSrc = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const swSrc = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const cssSrc = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-const at = cssSrc.indexOf('v92 — TRUE LIQUID GLASS');
-const lg = at === -1 ? '' : cssSrc.slice(at);
+const ctAt = cssSrc.indexOf('--glass:rgba(255,255,255,.22)');
+const ct = ctAt === -1 ? '' : cssSrc.slice(ctAt);
 
-check('LG2 the v92 layer exists in styles.css', at !== -1);
-check('LG2 the aurora background is vivid (blue orb at .50, violet .36, teal .30 over an ice field)',
-  lg.indexOf('rgba(55,129,252,.50)') !== -1 && lg.indexOf('rgba(139,124,255,.36)') !== -1 &&
-  lg.indexOf('rgba(45,212,191,.30)') !== -1 && lg.indexOf('#D8E9FC') !== -1);
-check('LG2 clear glass is truly translucent (white .44 → .20 gradient, never a solid card)',
-  lg.indexOf('--lg-clear:linear-gradient(135deg, rgba(255,255,255,.44), rgba(255,255,255,.20)') !== -1);
-check('LG2 the scrim tier exists for text-heavy surfaces (white .80 → .64)',
-  lg.indexOf('--lg-scrim:linear-gradient(135deg, rgba(255,255,255,.80), rgba(255,255,255,.64)') !== -1);
-check('LG2 the blur is heavy (22px, saturate 1.75) and the rim is a white light edge',
-  lg.indexOf('--lg-blur:blur(22px) saturate(1.75)') !== -1 && lg.indexOf('--lg-rim:rgba(255,255,255,.75)') !== -1);
-check('LG2 cards are clear glass at the 24px radius with the lit top edge',
-  lg.indexOf('.card{background:var(--lg-clear);border:1px solid var(--lg-rim);box-shadow:var(--lg-shadow);border-radius:24px}') !== -1 &&
-  lg.indexOf('inset 0 1px 0 rgba(255,255,255,.85)') !== -1);
-check('LG2 the balance hero is his capsule stack (ramp gradient + glossy top streak + blue shadow)',
-  lg.indexOf('linear-gradient(150deg,#0B2CB1 0%, #1951FC 52%, #3781FC 100%)') !== -1 &&
-  lg.indexOf('linear-gradient(180deg, rgba(255,255,255,.38), rgba(255,255,255,0) 42%)') !== -1 &&
-  lg.indexOf('--lg-hero-shadow:0 26px 52px rgba(25,81,252,.38)') !== -1 && lg.indexOf('border-radius:28px') !== -1);
-check('LG2 primary buttons are gel capsules (glossy top, deep base, blue shadow)',
-  lg.indexOf('linear-gradient(180deg,#5B97FF 0%, #3781FC 30%, #1951FC 68%, #0B2CB1 100%)') !== -1 &&
-  lg.indexOf('0 16px 30px rgba(25,81,252,.42)') !== -1);
-check('LG2 the bottom nav is a floating glass pill and the active tab a blue capsule inside it',
-  lg.indexOf('blur(24px) saturate(1.8)') !== -1 && lg.indexOf('border-radius:30px') !== -1 &&
-  lg.indexOf('.nav button.active{background:linear-gradient(180deg,#3781FC,#1951FC 60%,#0B2CB1)') !== -1);
-check('LG2 the desktop sidebar floats detached (16px inset, 28px radius, navy glass)',
-  lg.indexOf('.nav{left:16px;top:16px;bottom:16px;width:236px;border-radius:28px') !== -1);
-check('LG2 the customer face rides the same glass (nav + hero scoped overrides)',
-  lg.indexOf('body.mode-customer.role-customer .nav, body.mode-customer.role-merchant .nav{') !== -1 &&
-  lg.indexOf('body.mode-customer.role-customer .balcard') !== -1);
-check('LG2 no backdrop blur is scoped onto the camera wrap or the scan pages in this layer (v95 named pin change: merchant terminal lightest — the check now bounds at the v95 layer)',
-  (function () { const g = cssSrc.slice(cssSrc.indexOf('v92 — TRUE LIQUID GLASS'), cssSrc.indexOf('v95 — MERCHANT TERMINAL'));
-    return g.indexOf('.camwrap') === -1 && g.indexOf('#page-terminal') === -1 &&
-      g.indexOf('#page-enroll') === -1 && g.indexOf('#page-topup') === -1; })());
+check('LG2 the fresh liquid-glass layer exists in styles.css', ctAt !== -1);
+check('LG2 the field is the light ice-blue liquid gradient (never dark, never hot; no aurora orbs anywhere)',
+  cssSrc.indexOf('background:linear-gradient(165deg,#f4faff 0%,#e2f1fe 30%,#cbe9fd 58%') !== -1 &&
+  cssSrc.indexOf('rgba(139,124,255') === -1 && cssSrc.indexOf('rgba(45,212,191') === -1 &&
+  cssSrc.indexOf('#D8E9FC') === -1);
+check('LG2 cards are frosted glass (translucent white over the field, heavy blur, the white rim)',
+  cssSrc.indexOf('.card{background:var(--glass);') !== -1 &&
+  cssSrc.indexOf('backdrop-filter:blur(18px) saturate(1.5)') !== -1 && cssSrc.indexOf('--lg-clear') === -1);
+check('LG2 the glass tiers are the two frosted whites plus the two readable surfaces — one glass system',
+  cssSrc.indexOf('--glass:rgba(255,255,255,.22)') !== -1 && cssSrc.indexOf('--glass2:rgba(255,255,255,.38)') !== -1 &&
+  cssSrc.indexOf('--surface:rgba(255,255,255,.66)') !== -1 && cssSrc.indexOf('--surface2:rgba(255,255,255,.88)') !== -1);
+check('LG2 blur and the rim light are present as the recipe\u2019s tokens (heavy backdrop blur + the thin white rim)',
+  cssSrc.indexOf('backdrop-filter') !== -1 && cssSrc.indexOf('--rim:rgba(255,255,255,.65)') !== -1 &&
+  cssSrc.indexOf('--rim-shadow:inset 0 1px 0 rgba(255,255,255,.9)') !== -1);
+check('LG2 cards carry the fresh 22px radius from the one radius scale',
+  cssSrc.indexOf('--radius-card:22px') !== -1 &&
+  cssSrc.indexOf('border-radius:var(--radius-card);padding:var(--density-pad)') !== -1);
+check('LG2 the balance hero is the frosted card face (white liquid gradient, rim light, one soft shadow family; no deep-blue capsule)',
+  cssSrc.indexOf('background:linear-gradient(140deg,rgba(255,255,255,.52),rgba(255,255,255,.16) 52%,rgba(140,205,250,.34))') !== -1 &&
+  cssSrc.indexOf('linear-gradient(150deg,#0B2CB1') === -1 && cssSrc.indexOf('--lg-hero-shadow') === -1 &&
+  cssSrc.indexOf('box-shadow:var(--shadow-l1),var(--rim-shadow)') !== -1);
+check('LG2 primary buttons carry the light ice-blue gradient (no deep or hot blue anywhere)',
+  cssSrc.indexOf('.btn.primary{background:linear-gradient(135deg,#57aae6,#2b7fc4)') !== -1 &&
+  cssSrc.indexOf('rgba(25,81,252') === -1);
+check('LG2 the bottom nav is the floating frosted-glass bar and the active tab is the frosted ice tab',
+  cssSrc.indexOf('.nav{position:fixed;left:10px;right:10px;bottom:calc(10px') !== -1 &&
+  cssSrc.indexOf('.nav button.active{color:var(--blue-dark);background:rgba(255,255,255,.55)}') !== -1 &&
+  cssSrc.indexOf('.nav button.active{background:linear-gradient') === -1);
+check('LG2 the desktop sidebar keeps the v76-pinned console form (fixed 248px, not a floating glass panel)',
+  /\.nav\{left:0;right:auto;top:0;bottom:0;width:248px/.test(cssSrc.slice(cssSrc.indexOf('@media (min-width:1024px)'))));
+check('LG2 the customer face rides the same liquid-glass system (the centred app column, no second material)',
+  cssSrc.indexOf('body.mode-customer.role-customer main{margin:0 auto;max-width:640px}') !== -1 &&
+  cssSrc.indexOf('body.mode-customer.role-customer .balcard') === -1);
+check('LG2 blur exists on panels but never reaches the camera wrap: it stays a solid surface (the recipe\u2019s scan rule)',
+  cssSrc.indexOf('backdrop-filter') !== -1 &&
+  (function () { const i = cssSrc.indexOf('.camwrap{'); const rule = i === -1 ? '' : cssSrc.slice(i, i + 220);
+    return rule.indexOf('background:#0b1a26') !== -1 && rule.indexOf('backdrop-filter') === -1; })());
 check('LG2 version coherence at v92 (app, sw, html, chain length 56)',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 &&
   swSrc.indexOf('tsg-biom-shell-v95') !== -1 &&

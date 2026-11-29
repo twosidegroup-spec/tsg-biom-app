@@ -27,6 +27,8 @@
 
    All numbers are RIG numbers (stub fetch, stub deps); the phone
    is the verdict. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -225,8 +227,8 @@ async function main() {
     appSrc.indexOf('Sync.indicator()') !== -1);
 
   /* ---- 5. Phase 3 UI pins ------------------------------------- */
-  check('TOKENS the §K token layer ships (blue ramp, neutrals, semantics, focus, fonts)',
-    cssSrc.indexOf('--k-blue-600:#1F5BD1') !== -1 && cssSrc.indexOf('--k-n-500:#5B6B82') !== -1 &&
+  check('TOKENS the §K token layer ships (blue ramp, neutrals, semantics, focus, fonts — FRESH-DESIGN RE-PIN 2026-11-29: --k-blue-600 takes the fresh ramp value #1d6cb0)',
+    cssSrc.indexOf('--k-blue-600:#1d6cb0') !== -1 && cssSrc.indexOf('--k-n-500:#5B6B82') !== -1 &&
     cssSrc.indexOf('--k-success:#177245') !== -1 && cssSrc.indexOf('--k-danger:#C81E1E') !== -1 &&
     cssSrc.indexOf('--font-sans:') !== -1 && cssSrc.indexOf('--font-mono:') !== -1 && cssSrc.indexOf('--focus:var(--k-blue-500)') !== -1);
   check('TOKENS the sync indicator is styled per kind (colour + word, never colour alone)',

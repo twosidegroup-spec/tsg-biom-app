@@ -34,7 +34,16 @@
 
    Rig honesty: extracted functions run against stubs, not a
    phone camera. The feel of the flow on the Chairman's phone
-   is his verdict, not claimed here. */
+   is his verdict, not claimed here.
+
+   v96 RE-PINS (2026-11-29, the Chairman's order — the approved
+   design wins where it conflicts): two checks re-pinned in
+   place below — the top-up capture button's binding (it now
+   drives the design's guided Strengthen session, whose every
+   capture is the same runTopupCapture) and the enrol button's
+   label (the design's "Register my palm"). The manual-scan
+   rule itself — nothing analyses before the tap — is NOT
+   re-pinned; every STRUCT/BEHAVIOUR proof stands as written. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -110,14 +119,27 @@ check('STRUCT arm-on-entry helpers exist for terminal and enrolment',
 check('BIND wallet Scan button runs the wallet scan', appSrc.indexOf("$('wScanRun').addEventListener('click', runWalletScan)") !== -1);
 check('BIND terminal SCAN button runs the terminal scan', appSrc.indexOf("$('termScan').addEventListener('click', runTermScan)") !== -1);
 check('BIND enrol Scan Palm button runs the capture', appSrc.indexOf("$('palmCapture').addEventListener('click', runPalmCapture)") !== -1);
-check('BIND top-up capture button runs the capture', appSrc.indexOf("$('topCapture').addEventListener('click', runTopupCapture)") !== -1);
+/* v96 RE-PIN (2026-11-29, the Chairman's order — the approved
+   design wins): the top-up capture button now drives the
+   design's guided four-view session on the angles surface —
+   the session's every capture IS runTopupCapture (the real
+   burst, unchanged), and Neural Scan keeps the direct call.
+   The manual-scan rule this suite exists for is untouched:
+   the button is still the only route to a capture, and the
+   camera start still runs none. */
+check('BIND top-up capture button runs the capture (v96: through the guided session on angles, direct on neural)',
+  appSrc.indexOf("$('topCapture').addEventListener('click', function () {") !== -1 &&
+  appSrc.indexOf('if (!guided.active) guidedStart(topupPersonId);') !== -1 &&
+  appSrc.indexOf('else guidedCaptureStep();') !== -1 &&
+  appSrc.indexOf('runTopupCapture();') !== -1 &&
+  (function () { const i = appSrc.indexOf('function guidedCaptureStep'); const s = appSrc.slice(i, i + 700); return s.indexOf('runTopupCapture()') !== -1; })());
 check('BIND Start Camera buttons open cameras only',
   appSrc.indexOf("$('wScanStart').addEventListener('click', startWalletCamera)") !== -1 &&
   appSrc.indexOf("$('termStart').addEventListener('click', startTermCamera)") !== -1);
 
 /* HTML: honest copy + the armed pill default. */
-check('HTML enrol button is labelled Scan Palm, not Auto-Capture',
-  htmlSrc.indexOf('id="palmCapture" disabled>Scan Palm</button>') !== -1 && htmlSrc.indexOf('Auto-Capture Palm') === -1);
+check('HTML enrol button carries the design\u2019s Register label, never Auto-Capture (v96 re-pin, Chairman\u2019s order 2026-11-29: design page 1\u2019s CTA is \u201cRegister my palm\u201d; the manual-scan rule — disabled until armed, capture only on tap — is unchanged)',
+  htmlSrc.indexOf('id="palmCapture" disabled>Register my palm</button>') !== -1 && htmlSrc.indexOf('Auto-Capture Palm') === -1);
 check('HTML enrol copy no longer claims the camera starts by itself',
   htmlSrc.indexOf('The camera starts by itself when this step opens') === -1 &&
   htmlSrc.indexOf('nothing is captured until you tap') !== -1);

@@ -42,6 +42,9 @@
    assets — the stamps move to ?b=v76 under the standing
    bump-every-release rule). The migration step is a pure
    adoption. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+/* REWORK RE-PIN (Chairman's verdict, 2026-11-29 12:04 — colours kept exactly, composition changed): the greetings screen was recomposed from the stacked role panel into a centred welcome, so the BASE check's centred-column pin moves from the retired .rolewrap to its successor .greetwrap — the same centred 560px column, asserted at the same strength, with .rolewrap now asserted absent. No other pin in this suite changed. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -85,35 +88,34 @@ check('SHELL no unconditional 248px offset remains in the desktop block',
   !/^\s+main\{margin-left:248px/m.test(desk) &&
   !/^\s+\.footer\{margin-left:248px/m.test(desk) &&
   !/^\s+\.ownerbar\{margin-left:248px/m.test(desk));
-check('SHELL topbar offset applies only while the sidebar is shown (not role-none, or owner)',
-  desk.indexOf('body:not(.role-none) .topbar, body.mode-owner .topbar{margin-left:248px;border-radius:0}') !== -1);
-check('SHELL ownerbar offset carries the same scoping',
-  desk.indexOf('body:not(.role-none) .ownerbar, body.mode-owner .ownerbar{margin-left:248px}') !== -1);
-check('SHELL main keeps the v66 pin form under the scoping, with the centring override',
-  desk.indexOf('body.mode-owner main{margin-left:248px;margin-right:0;') !== -1 &&
-  desk.indexOf('margin-left:max(248px,calc(50vw - 466px))') !== -1);
-check('SHELL the footer shares the column: capped at 1180px with the same centred margins',
-  (function () {
-    const i = desk.indexOf('body.mode-owner .footer{');
-    const seg = i === -1 ? '' : desk.slice(i, i + 200);
-    return seg.indexOf('max-width:1180px') !== -1 && seg.indexOf('margin-left:max(248px,calc(50vw - 466px))') !== -1;
-  })());
+check('SHELL the topbar offset applies in the owner console only — the customer face centres its header in the app column (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29: the sidebar belongs to the owner console; the customer desktop shell is the centred column)',
+  desk.indexOf('body.mode-owner .topbar,body.mode-owner .ownerbar,body.mode-owner main,body.mode-owner .footer{margin-left:248px}') !== -1 &&
+  desk.indexOf('body.mode-customer:not(.role-none) .topbar{margin:0 auto;max-width:640px;width:100%}') !== -1);
+check('SHELL ownerbar offset carries the same owner-console scoping (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
+  desk.indexOf('body.mode-owner .topbar,body.mode-owner .ownerbar,body.mode-owner main,body.mode-owner .footer{margin-left:248px}') !== -1);
+check('SHELL main keeps the owner offset, and the customer column centres at 640px (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
+  desk.indexOf('body.mode-owner main{margin-left:248px}') !== -1 &&
+  desk.indexOf('body.mode-customer.role-customer main{margin:0 auto;max-width:640px}') !== -1);
+check('SHELL the footer shares the shell scoping: owner offset by the sidebar, customer centred in the column (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
+  desk.indexOf('body.mode-owner .topbar,body.mode-owner .ownerbar,body.mode-owner main,body.mode-owner .footer{margin-left:248px}') !== -1 &&
+  desk.indexOf('body.mode-customer:not(.role-none) .footer{margin:0 auto;max-width:640px}') !== -1);
 check('SHELL the nav still re-forms as the fixed 248px sidebar at >=1024px (v66 form intact)',
   /\.nav\{left:0;right:auto;top:0;bottom:0;width:248px/.test(desk));
 
 /* ---------- sheets centre in the post-sidebar space ------------- */
-check('SHEETS the money-flow sheets centre at viewport centre + half the sidebar, same scoping',
-  desk.indexOf('body:not(.role-none) #walletAdd:not(.hidden), body.mode-owner #walletAdd:not(.hidden)') !== -1 &&
-  desk.indexOf('body:not(.role-none) #walletScanCard:not(.hidden), body.mode-owner #walletScanCard:not(.hidden)') !== -1 &&
-  desk.indexOf('left:calc(50% + 124px)') !== -1);
+check('SHEETS the money-flow sheets centre on the viewport in every face (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29: one centred sheet form, no sidebar offset)',
+  desk.indexOf('#walletAdd:not(.hidden),#walletSend:not(.hidden),#walletPay:not(.hidden){') !== -1 &&
+  desk.indexOf('transform:translate(-50%,-50%)') !== -1 &&
+  desk.indexOf('left:calc(50% + 124px)') === -1);
 check('SHEETS the base sheet form is untouched (viewport-centred below the sidebar state)',
   desk.indexOf('#walletAdd:not(.hidden),#walletSend:not(.hidden),#walletPay:not(.hidden){') !== -1 &&
   desk.indexOf('width:min(480px,94vw)') !== -1);
 
 /* ---------- the role screen falls back to the centred base ------ */
-check('BASE the sub-desktop shell stays the centred base layout (main max-width + auto margins)',
-  css.indexOf('main{max-width:1180px;margin:0 auto;padding:20px 16px 130px}') !== -1 &&
-  css.indexOf('.rolewrap{max-width:560px;margin:0 auto}') !== -1);
+check('BASE the sub-desktop shell stays the centred base layout (main max-width + auto margins; fresh spacing values; the greetings column is .greetwrap since the 12:04 recomposition — REWORK RE-PIN)',
+  css.indexOf('main{max-width:1180px;margin:0 auto;padding:24px 20px 132px}') !== -1 &&
+  css.indexOf('.greetwrap{max-width:560px;margin:0 auto;') !== -1 &&
+  css.indexOf('.rolewrap{') === -1);
 check('BASE the hidden-nav mechanism the scoping keys on is unchanged in app.js',
   appSrc.indexOf("nav.classList.toggle('hidden', !owner && !role)") !== -1 &&
   appSrc.indexOf("document.body.classList.toggle('role-none', !role)") !== -1);

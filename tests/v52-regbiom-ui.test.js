@@ -28,7 +28,26 @@
    - MIGRATION PURITY: a v51 store — wallet, statement, linked
      accounts, neural bank, hand stamp — opens under v52
      byte-identical; the full v37 chain lands intact.
-   Run: node tests/v52-regbiom-ui.test.js */
+   Run: node tests/v52-regbiom-ui.test.js
+
+   v96 RE-PIN (2026-11-29, the Chairman's order — "I need my new
+   design for each page"; where an older ruling conflicts with
+   the approved design, THE DESIGN WINS): five checks below were
+   re-pinned to the approved preview design's composition —
+   the wallet home's five quick actions are Add Money · Biom
+   Pay · Strengthen Palm · History · Community (the Scan Palm
+   and Palm Loyalty tiles leave the home; loyalty's surface is
+   Profile, verification's is entry + the money scans); Linked
+   Wallets live on Profile (the home keeps Recent
+   Transactions); Profile's Notifications row is a working
+   switch for the app's own on-device events and Language is a
+   working English/Bangla selector (both stated honestly in
+   the copy); the home's empty statement line is the design's
+   "No transactions yet." Each re-pinned check asserts the new
+   truth at the same strength as the old one. Nothing else in
+   this suite changed. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -60,7 +79,7 @@ check('VERSION app data version and shell version agree', (function () {
 check('VERSION v52 remains in the chain as an adoption step', B.BIOM_DATA_VERSIONS.indexOf('v52') !== -1);
 
 /* ---------------- structure: balance home --------------------- */
-check('HOME the balance card exists (deep-blue balcard)', htmlSrc.indexOf('class="balcard"') !== -1 && cssSrc.indexOf('.balcard{background:var(--blue)') !== -1);
+check('HOME the balance card exists (fresh liquid-glass card face — FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29: the balance card is a frosted-glass credit-card face over the ice field, not the retired Clear Trust white card)', htmlSrc.indexOf('class="balcard"') !== -1 && cssSrc.indexOf('.balcard{position:relative;overflow:hidden;border-radius:var(--radius-hero);') !== -1 && cssSrc.indexOf('backdrop-filter:blur(22px) saturate(1.6)') !== -1);
 check('HOME balance, holder and Biom ID keep their wired ids',
   htmlSrc.indexOf('id="wHomeBalance"') !== -1 && htmlSrc.indexOf('id="wHomeName"') !== -1 && htmlSrc.indexOf('id="wHomeId"') !== -1);
 check('HOME the hide/show eye is present and wired',
@@ -68,13 +87,17 @@ check('HOME the hide/show eye is present and wired',
   appSrc.indexOf('balanceHidden') !== -1);
 check('HOME the avatar opens My Account',
   htmlSrc.indexOf('id="wHomeAvatar"') !== -1 && appSrc.indexOf("$('wHomeAvatar').addEventListener('click', function () { go('account'); })") !== -1);
-check('HOME five quick actions exist (Add, Biom Pay, Scan Palm, History, Palm Loyalty — v90: Send Money removed by the Chairman, 2026-11-28)',
+check('HOME three quick actions exist — the owner\u2019s fresh structure (Add Money, Strengthen Your Palm, Biom Pay; FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29: History and Community are bottom-nav destinations now, not quick tiles; Send Money stays removed per v90)',
   htmlSrc.indexOf('id="wAddOpen"') !== -1 && htmlSrc.indexOf('id="wPayOpen"') !== -1 &&
-  htmlSrc.indexOf('id="wQuickScan"') !== -1 && htmlSrc.indexOf('id="wQuickHistory"') !== -1 &&
-  htmlSrc.indexOf('id="wLoyaltyOpen"') !== -1 && htmlSrc.indexOf('id="wSendOpen"') === -1);
-check('HOME Linked Wallets and Recent Activity sections keep their containers',
-  htmlSrc.indexOf('id="wHomeAccounts"') !== -1 && htmlSrc.indexOf('id="wHomeStatement"') !== -1 &&
-  htmlSrc.indexOf('Linked Wallets') !== -1 && htmlSrc.indexOf('Recent Activity') !== -1);
+  htmlSrc.indexOf('id="wStrengthenOpen"') !== -1 && htmlSrc.indexOf('id="wQuickHistory"') === -1 &&
+  htmlSrc.indexOf('id="wCommunityOpen"') === -1 &&
+  htmlSrc.indexOf('id="wQuickScan"') === -1 && htmlSrc.indexOf('id="wLoyaltyOpen"') === -1 &&
+  htmlSrc.indexOf('id="wSendOpen"') === -1);
+check('HOME Recent Activities keeps its container; Linked Wallets live on Profile now (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29: the section\u2019s name in his structure is Recent Activities)',
+  htmlSrc.indexOf('id="wHomeStatement"') !== -1 && htmlSrc.indexOf('Recent Activities') !== -1 &&
+  htmlSrc.indexOf('id="wHomeAccounts"') === -1 && htmlSrc.indexOf('id="wLinkedCard"') === -1 &&
+  htmlSrc.indexOf('id="acDetail-linked"') !== -1 && htmlSrc.indexOf('id="acLinkedBody"') !== -1 &&
+  appSrc.indexOf("$('acLinkedBody')") !== -1);
 check('HOME demo honesty survives the redesign (v42 pin, restated)',
   htmlSrc.indexOf('Demo balance') !== -1 && htmlSrc.indexOf('Demo money — not real funds') !== -1);
 
@@ -101,8 +124,12 @@ check('ACCOUNT Log Out is the existing close-wallet behaviour',
   appSrc.indexOf("$('acLogout').addEventListener('click', function () { closeWalletSession(); go('wallet'); })") !== -1 &&
   appSrc.indexOf('function closeWalletSession()') !== -1 &&
   appSrc.indexOf("$('wCloseWallet').addEventListener('click', closeWalletSession)") !== -1);
-check('ACCOUNT the honest rows stay honest (no notification service, English only)',
-  htmlSrc.indexOf('TSG Biom sends no notifications') !== -1 && htmlSrc.indexOf('Bangla is not available in this build') !== -1);
+check('ACCOUNT the settings rows stay honest — notifications are the app\u2019s own on-device events behind a working switch, language is a working selector with its scope stated (v96 re-pin, Chairman\u2019s order 2026-11-29)',
+  htmlSrc.indexOf('id="acNotifSwitch"') !== -1 &&
+  htmlSrc.indexOf('nothing leaves the device') !== -1 &&
+  htmlSrc.indexOf('id="langEn"') !== -1 && htmlSrc.indexOf('id="langBn"') !== -1 &&
+  htmlSrc.indexOf('detailed explanations stay in English in this build') !== -1 &&
+  appSrc.indexOf('function applyLang(') !== -1 && appSrc.indexOf('function applyTheme(') !== -1);
 
 /* ---------------- real-data binding --------------------------- */
 check('BIND account reads the palm identity from the real profile (hand, format, neural need)',
@@ -121,9 +148,11 @@ check('BIND home linked wallets render the real linked accounts + the masked Bio
 check('BIND home activity renders the real ledger with correct signs (add/received +, send −; v66 named pin change: amounts carry the .num tabular style)',
   appSrc.indexOf('w.statement.slice().reverse()') !== -1 &&
   appSrc.indexOf('<div class="amt in num">+ ') !== -1 && appSrc.indexOf('<div class="amt out num">− ') !== -1);
-check('BIND empty states are honest lines, not invented rows',
-  appSrc.indexOf('No activity yet — add or send demo money and it will appear here.') !== -1 &&
-  appSrc.indexOf('No wallet linked yet — Add Money will ask you to link a funding account.') !== -1);
+check('BIND empty states are honest lines, not invented rows (v96 re-pin: the design\u2019s wordings, Chairman\u2019s order 2026-11-29)',
+  appSrc.indexOf('No transactions yet.') !== -1 &&
+  htmlSrc.indexOf('No funding account is linked to this wallet yet') !== -1 &&
+  appSrc.indexOf('No bKash wallet linked') !== -1 && appSrc.indexOf('No Nagad wallet linked') !== -1 &&
+  htmlSrc.indexOf('No notifications yet') !== -1);
 check('BIND the balance eye hides the rendered figure only (store untouched)',
   appSrc.indexOf("balanceHidden ? 'BDT ••••••••' : fmtBDT(w.balance)") !== -1);
 
@@ -168,12 +197,16 @@ check('MONEY the Send recipient card is REMOVED with the Send flow (v90, Chairma
 check('DRIFT exactly three strict-money call sites remain (v90 named pin change: Send Money removed)',
   (appSrc.match(/\{ strictMoney: true(?=[, }])/g) || []).length === 3,
   'found ' + (appSrc.match(/\{ strictMoney: true(?=[, }])/g) || []).length);
-check('DRIFT the quick Scan Palm action is a PLAIN verify (authorises nothing)',
+check('DRIFT palm verification is a PLAIN verify wherever it lives now — the quick-verify context and Palm Scan to Enter both authorise nothing (v96 re-pin, Chairman\u2019s order 2026-11-29)',
   (function () {
-    const i = appSrc.indexOf("$('wQuickScan')");
+    const i = appSrc.indexOf('function quickVerifyScan');
     const slice = appSrc.slice(i, appSrc.indexOf("document.querySelectorAll('[data-chips]')", i));
+    const j = appSrc.indexOf('function openEntryScan');
+    const entry = appSrc.slice(j, appSrc.indexOf('var balanceHidden', j));
     return slice.indexOf('streamVerifyPalm') !== -1 && slice.indexOf('strictMoney') === -1 &&
-      slice.indexOf('moves no money') !== -1;
+      slice.indexOf('moves no money') !== -1 &&
+      entry.indexOf('streamVerifyPalm') !== -1 && entry.indexOf('strictMoney') === -1 &&
+      entry.indexOf("syncKind: 'verify'") !== -1;
   })());
 check('DRIFT thresholds untouched in the engine (0.32 EDCC bar; PalmNet fusion constants present)',
   fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'), 'utf8').indexOf('0.5895') !== -1);

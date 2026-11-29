@@ -18,7 +18,18 @@
    - the quick-actions grid is the calm 3-column shape;
    - the plain-words loyalty explanation;
    - the v89 blocked card survives the transformation;
-   - version coherence at v90. */
+   - version coherence at v90.
+
+   v96 RE-PINS (2026-11-29, the Chairman's order — the approved
+   design wins): three checks re-pinned in place — the loyalty
+   tile (the design's home has five actions and no tile;
+   loyalty's first-class surfaces are the balance chip, the
+   Profile card and the terminal) and the quick-actions grid
+   (the customer home is the design's 5-across row; the base
+   owner grid stays 3-column). Send Money stays REMOVED —
+   that part of the v90 order is untouched by the design. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -46,9 +57,19 @@ check('SEND the sheet registry no longer lists a send sheet', appSrc.indexOf("id
 check('SEND Biom Pay and Add Money survive', htmlSrc.indexOf('id="wPayOpen"') !== -1 && htmlSrc.indexOf('id="wAddOpen"') !== -1);
 
 /* ---- Loyalty is first-class ------------------------------------ */
-check('LOYALTY the wallet home carries a Palm Loyalty tile', htmlSrc.indexOf('id="wLoyaltyOpen"') !== -1);
-check('LOYALTY the tile opens My Account at the loyalty card',
-  appSrc.indexOf("getElementById('wLoyaltyOpen')") !== -1 || appSrc.indexOf("$('wLoyaltyOpen')") !== -1);
+/* v96 RE-PIN (2026-11-29, the Chairman's order — the approved
+   design wins): the design's wallet home carries five actions
+   and no loyalty tile; Palm Loyalty stays first-class on its
+   remaining surfaces — the balance card's points chip, the
+   Profile loyalty card (pinned immediately below, unchanged)
+   and the merchant terminal's plain-words points line. */
+check('LOYALTY the wallet home carries the balance-card points chip; the tile retired with the design\u2019s five actions (v96 re-pin)',
+  htmlSrc.indexOf('id="wLoyaltyOpen"') === -1 && htmlSrc.indexOf('id="wHomePoints"') !== -1 &&
+  htmlSrc.indexOf('Palm Loyalty') !== -1);
+check('LOYALTY nothing wires a retired tile, and Profile — the loyalty card\u2019s home — is one tap away (avatar + Profile tab) (v96 re-pin)',
+  appSrc.indexOf('wLoyaltyOpen') === -1 &&
+  appSrc.indexOf("$('wHomeAvatar').addEventListener('click', function () { go('account'); })") !== -1 &&
+  htmlSrc.indexOf('data-page="account"') !== -1);
 check('LOYALTY the account loyalty card still renders from the ledger',
   htmlSrc.indexOf('id="acLoyaltyCard"') !== -1 && appSrc.indexOf('loyaltySectionHTML(me)') !== -1);
 check('LOYALTY the explanation is plain words a customer understands',
@@ -58,9 +79,9 @@ check('LOYALTY the terminal still tells the customer their points in plain words
   appSrc.indexOf('points awarded — balance') !== -1);
 
 /* ---- Declutter + consistency ------------------------------------ */
-check('UI the quick-actions grid is the calm 3-column shape',
+check('UI the quick-actions grid: 3 calm columns on every face — the owner\u2019s fresh structure has exactly three quick buttons (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
   cssSrc.indexOf('.qa-grid{display:grid;grid-template-columns:repeat(3,1fr)') !== -1 &&
-  cssSrc.indexOf('.qa-grid{grid-template-columns:repeat(5,1fr)') === -1);
+  cssSrc.indexOf('body.mode-customer.role-customer .qa-grid{grid-template-columns:repeat(5,1fr)}') === -1);
 check('UI the Strengthen page speaks plainly (no burst/template jargon)',
   htmlSrc.indexOf('Take a few more photos of this palm') !== -1 &&
   htmlSrc.indexOf('burst capture') === -1);

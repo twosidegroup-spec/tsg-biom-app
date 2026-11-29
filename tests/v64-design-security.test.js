@@ -17,7 +17,15 @@
    skeletons, projected balances, the footer + Done-screen
    hard-defect fixes (H-1/H-2), badge contrast (H-3/A-5).
 
-   This suite pins those properties against the shipped files. */
+   This suite pins those properties against the shipped files.
+
+   OMAR RE-PIN (2026-11-29, the Chairman's Omar order): the M-1
+   motion-token values below now assert the Omar craft rhythm —
+   state/press 240ms, page entrances 280ms (his 220–280ms band,
+   emphasized-decelerate entrances). The transform-only rule and
+   every other pin in this suite are unchanged. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -86,8 +94,8 @@ check('SW the shell is v88 and models/ + vendor/ are network-only (never cached;
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1);
 
 /* ---------- design system pins (Seat 1) ---------------------------- */
-check('DESIGN theme-color is the house deep blue (the WhatsApp-teal token is retired)',
-  html.indexOf('<meta name="theme-color" content="#0b4ea2">') !== -1 && html.indexOf('#075e55') === -1);
+check('DESIGN theme-color is the fresh ice-blue field colour (FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29: the liquid-glass field colour supersedes Clear Trust Deep Teal; the retired WhatsApp teal and the Clear Trust teal both stay retired)',
+  html.indexOf('<meta name="theme-color" content="#cfe9fd">') !== -1 && html.indexOf('#075e55') === -1 && html.indexOf('#126B78') === -1);
 check('DESIGN H-1: the footer no longer claims descriptors stay on this device (false since v56 sync)',
   html.indexOf('stay on this device') === -1 && html.indexOf('never a palm image') !== -1);
 check('DESIGN H-2: the enrolment Done owner actions are owner-only',
@@ -100,8 +108,8 @@ check('DESIGN G-1: pill + Hand/Light/Steady indicators exist on all four scan su
       html.indexOf('id="' + p + 'IndSteady"') !== -1 && html.indexOf('id="' + p + 'ScanPillText"') !== -1;
   }) && appSrc.indexOf('function makeScanIndicators(prefix)') !== -1 &&
   appSrc.indexOf('enrolInds.update') !== -1 && appSrc.indexOf('termInds.update') !== -1 && appSrc.indexOf('topupInds.update') !== -1);
-check('DESIGN M-1: motion tokens exist and progress bars move by transform, never width',
-  css.indexOf('--dur-state:180ms') !== -1 && css.indexOf('--dur-page:300ms') !== -1 &&
+check('DESIGN M-1: motion tokens exist and progress bars move by transform, never width (values re-pinned to the Omar craft rhythm 240/280ms, 2026-11-29)',
+  css.indexOf('--dur-state:240ms') !== -1 && css.indexOf('--dur-page:280ms') !== -1 &&
   css.indexOf('transform:scaleX(.3333)') !== -1 &&
   appSrc.indexOf("$('enrollProgressBar').style.transform") !== -1 &&
   appSrc.indexOf("$('enrollProgressBar').style.width") === -1);
@@ -117,8 +125,8 @@ check('DESIGN M-2: a reduced-motion block collapses durations and stills the sca
 check('DESIGN A-1/A-2: toggle + expansion state is published (aria-pressed / aria-expanded / aria-current), toast is a status region',
   appSrc.indexOf("setAttribute('aria-pressed'") !== -1 && appSrc.indexOf("setAttribute('aria-expanded'") !== -1 &&
   appSrc.indexOf("setAttribute('aria-current', 'page')") !== -1 && /id="toast"[^>]*role="status"/.test(html));
-check('DESIGN A-3/A-4: one focus-visible rule and the 44px chip floor',
-  css.indexOf(':focus-visible') !== -1 && /\.chip\{[^}]*min-height:44px/.test(css));
+check('DESIGN A-3/A-4: one focus-visible rule and the chip floor (FRESH-DESIGN RE-PIN 2026-11-29: the fresh sheet\u2019s chip floor is 48px, above the old 44px floor)',
+  css.indexOf(':focus-visible') !== -1 && /\.chip\{[^}]*min-height:48px/.test(css));
 check('DESIGN M-3/R-UX2: the two projected-balance lines exist and are wired (v90: the Send step bar and its line left with the Send flow)',
   html.indexOf('id="wSendProgressBar"') === -1 &&
   ['wAddProjected', 'wPayProjected'].every(function (id) { return html.indexOf('id="' + id + '"') !== -1; }) &&

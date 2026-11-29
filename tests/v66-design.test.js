@@ -11,7 +11,32 @@
    No flow, step order, bar, model pin, guard, strict-money site,
    encryption, signing or honest copy changes.
 
-   This suite pins those properties against the shipped files. */
+   This suite pins those properties against the shipped files.
+
+   NAMED PIN CHANGE (Clear Trust rebuild, 2026-11-29): five
+   token pins below (ramp, neutrals, radius scale, elevation,
+   primary-button form) now assert the Chairman's approved
+   Clear Trust design (DESIGN-SPEC.md), which superseded the
+   House blue system. Every shell, wallet, sheet, enrol and
+   behaviour pin in this suite is unchanged.
+
+   v96 RE-PIN (2026-11-29, the Chairman's order — the approved
+   design wins): one check re-pinned in place — the desktop
+   wallet home. The owner face keeps this suite's two-pane
+   grid; the customer face is the design's centred app column,
+   and the linked-wallets card it placed in the grid now lives
+   on Profile. No other pin in this suite changed.
+
+   OMAR RE-PIN (2026-11-29, the Chairman's Omar order — bring
+   the app to Omar Mohamed's measured craft standard): three
+   design-value pins now assert the Omar values — the Display
+   size is 36px (his hero money figure, ~34–36px extra-bold),
+   the resting shadow is his barely-there black shadow (~8%
+   black, no colour tint), and the motion tokens are his
+   220–280ms band (240/280). Ramp, neutrals, radius scale,
+   button form and every behaviour pin are unchanged. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -36,32 +61,34 @@ check('TOKENS exactly one :root block carries the whole token system',
 check('TOKENS the teal family is deleted (no --teal token, no teal hexes, no teal-tinted shadows)',
   css.indexOf('--teal') === -1 && css.indexOf('#075e55') === -1 && css.indexOf('#054a43') === -1 &&
   css.indexOf('#0b7a6e') === -1 && css.indexOf('rgba(6,60,54') === -1 && css.indexOf('rgba(7,94,85') === -1);
-check('TOKENS the blue ramp is seeded from the dashboard (950..600, primary #0b4ea2 lineage)',
-  css.indexOf('--blue-950:#071c3f') !== -1 && css.indexOf('--blue-900:#0a2a5e') !== -1 &&
-  css.indexOf('--blue-800:#0b3d91') !== -1 && css.indexOf('--blue-600:#1663d9') !== -1 &&
-  css.indexOf('--blue:#0b4ea2') !== -1 && css.indexOf('--blue-dark:#083a7c') !== -1);
-check('TOKENS neutrals are the House neutrals (off-white bg, white cards, ink #12233f)',
-  css.indexOf('--bg:#f2f5fb') !== -1 && css.indexOf('--surface:#ffffff') !== -1 && css.indexOf('--text:#12233f') !== -1);
+check('TOKENS the ramp is the fresh ice-blue ramp (950..600, primary #2b7fc4, mid #4aa3e0 — FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29: light ice-blue only, never dark, never hot; the token NAMES are unchanged)',
+  css.indexOf('--blue-950:#0a2c42') !== -1 && css.indexOf('--blue-900:#0d3a56') !== -1 &&
+  css.indexOf('--blue-800:#124a6e') !== -1 && css.indexOf('--blue-600:#4aa3e0') !== -1 &&
+  css.indexOf('--blue:#2b7fc4') !== -1 && css.indexOf('--blue-dark:#1d6cb0') !== -1);
+check('TOKENS neutrals are the fresh liquid-glass neutrals (ice field #dcefff, frosted surface rgba(255,255,255,.66), ink #10384f — FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29)',
+  css.indexOf('--bg:#dcefff') !== -1 && css.indexOf('--surface:rgba(255,255,255,.66)') !== -1 && css.indexOf('--text:#10384f') !== -1);
 check('TOKENS --muted keeps the v64 AA discipline (dashboard ink-soft #43536e, >=4.5:1 on --bg)',
   css.indexOf('--muted:#43536e') !== -1);
-check('TOKENS the type scale is present (Display 40/32, Title 24/20, Heading 17/15, Body 15/14, Caption 12.5, Micro 11.5)',
-  ['--fs-display:40px', '--fs-display-sm:32px', '--fs-title:24px', '--fs-title-sm:20px',
+check('TOKENS the type scale is present (Display 36/32 — Omar hero figure, re-pinned 2026-11-29; Title 24/20, Heading 17/15, Body 15/14, Caption 12.5, Micro 11.5)',
+  ['--fs-display:36px', '--fs-display-sm:32px', '--fs-title:24px', '--fs-title-sm:20px',
    '--fs-heading:17px', '--fs-heading-sm:15px', '--fs-body:15px', '--fs-body-compact:14px',
    '--fs-caption:12.5px', '--fs-micro:11.5px'].every(function (t) { return css.indexOf(t) !== -1; }));
 check('TOKENS the numeric style is tabular with tight tracking, applied to balances and amounts',
   css.indexOf('.num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}') !== -1 &&
   css.indexOf('.balcard .balnum') !== -1 && css.indexOf('.amt') !== -1);
-check('TOKENS spacing is the 4pt scale and radius is the 12/16/20/28 + pill scale',
+check('TOKENS spacing is the 4pt scale and radius is the fresh liquid-glass scale (14 row / 16 compact / 22 card / 28 hero; the pill token survives for dots and badges only — FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29: pills were never his instruction)',
   ['--sp-1:4px', '--sp-2:8px', '--sp-3:12px', '--sp-4:16px', '--sp-6:24px', '--sp-8:32px', '--sp-12:48px',
-   '--radius-row:12px', '--radius-card-compact:16px', '--radius-card:20px', '--radius-hero:28px', '--radius-pill:999px']
+   '--radius-row:14px', '--radius-card-compact:16px', '--radius-card:22px', '--radius-hero:28px', '--radius-pill:999px']
     .every(function (t) { return css.indexOf(t) !== -1; }));
-check('TOKENS elevation is borders-first (resting shadow none; L1 hero only; L2 sheets/drawers)',
-  css.indexOf('--shadow:none') !== -1 && css.indexOf('--shadow-l1:') !== -1 && css.indexOf('--shadow-l2:') !== -1 &&
-  css.indexOf('.balcard{border-radius:var(--radius-hero);box-shadow:var(--shadow-l1)}') !== -1);
-check('TOKENS primary money buttons are full-pill; secondary buttons take the row radius',
-  css.indexOf('.btn.primary{border-radius:var(--radius-pill)') !== -1 && css.indexOf('.btn{border-radius:var(--radius-row)}') !== -1);
-check('TOKENS motion tokens are unchanged from v64',
-  css.indexOf('--dur-state:180ms') !== -1 && css.indexOf('--dur-page:300ms') !== -1 && css.indexOf('--ease-std:cubic-bezier(0.2,0,0,1)') !== -1);
+check('TOKENS elevation is the liquid-glass family: soft blue-grey shadows plus the white light-rim (FRESH-DESIGN RE-PIN, Chairman\u2019s aesthetic correction 2026-11-29 — his recipe: soft blue-grey shadows, thin white rim brightest top-left; L1 hero only; L2 sheets/drawers)',
+  css.indexOf('--shadow:0 10px 26px rgba(31,78,121,.10)') !== -1 && css.indexOf('--shadow-l1:') !== -1 && css.indexOf('--shadow-l2:') !== -1 &&
+  css.indexOf('--rim-shadow:inset 0 1px 0 rgba(255,255,255,.9)') !== -1 &&
+  css.indexOf('.balcard{position:relative;overflow:hidden;border-radius:var(--radius-hero);') !== -1 &&
+  css.indexOf('box-shadow:var(--shadow-l1),var(--rim-shadow)') !== -1);
+check('TOKENS primary money buttons carry the light ice-blue gradient at the fresh 16px button radius; secondary buttons are frosted glass at the same radius (FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29 — no pills: he never asked for them)',
+  css.indexOf('.btn.primary{background:linear-gradient(135deg,#57aae6,#2b7fc4)') !== -1 && css.indexOf('.btn{background:var(--surface);color:var(--text);border:1px solid var(--rim);border-radius:16px;') !== -1);
+check('TOKENS motion tokens carry the Omar craft rhythm (240/280ms in his 220–280ms band — re-pinned 2026-11-29; the standard ease is unchanged from v64)',
+  css.indexOf('--dur-state:240ms') !== -1 && css.indexOf('--dur-page:280ms') !== -1 && css.indexOf('--ease-std:cubic-bezier(0.2,0,0,1)') !== -1);
 
 /* ---------- density modes ------------------------------------------ */
 check('DENSITY comfortable is the default and compact is a token-density switch (owner face)',
@@ -76,8 +103,9 @@ check('SHELL the nav keeps its v63 contract (same #mainNav, buttons, data-page t
   html.indexOf('<nav class="nav" id="mainNav">') !== -1 &&
   ['wallet', 'activity', 'account', 'dashboard', 'enroll', 'terminal', 'registry', 'more']
     .every(function (p) { return html.indexOf('data-page="' + p + '"') !== -1; }));
-check('SHELL below 1024px the nav is the fixed bottom tab bar (the base .nav rule)',
-  /\.nav\{position:fixed;left:0;right:0;bottom:0/.test(css));
+check('SHELL below 1024px the nav is the floating frosted-glass tab bar (the base .nav rule — FRESH-DESIGN RE-PIN, Chairman\u2019s aesthetic correction 2026-11-29: his recipe\u2019s floating glass bar, inset from the screen edges)',
+  /\.nav\{position:fixed;left:10px;right:10px;bottom:calc\(10px/.test(css) &&
+  css.indexOf('.nav button.active{color:var(--blue-dark);background:rgba(255,255,255,.55)}') !== -1);
 check('SHELL at >=1024px the same nav re-forms as a fixed 248px left sidebar',
   css.indexOf('@media (min-width:1024px)') !== -1 &&
   /\.nav\{left:0;right:auto;top:0;bottom:0;width:248px/.test(css) &&
@@ -90,10 +118,12 @@ check('SHELL owner destinations reach the sidebar through the existing v63 gatin
   appSrc.indexOf("document.querySelectorAll('#mainNav button')") !== -1);
 
 /* ---------- wallet home + activity (§B.2) ---------------------------- */
-check('WALLET desktop wallet home is a two-pane grid over the unchanged DOM',
+check('WALLET desktop wallet home: the owner face keeps the two-pane grid; the customer face is the design\u2019s centred app column (v96 re-pin, Chairman\u2019s order 2026-11-29 — the DOM changed with the design: the linked-wallets card moved to Profile)',
   css.indexOf('#walletHome{display:grid;grid-template-columns:5fr 7fr') !== -1 &&
-  css.indexOf('#wLinkedCard{grid-column:1}') !== -1 && css.indexOf('#wActivityCard{grid-column:2}') !== -1 &&
-  html.indexOf('id="wLinkedCard"') !== -1);
+  css.indexOf('#wActivityCard{grid-column:2}') !== -1 &&
+  css.indexOf('body.mode-customer.role-customer #walletHome{display:block}') !== -1 &&
+  css.indexOf('body.mode-customer.role-customer main{margin:0 auto;max-width:640px}') !== -1 &&
+  html.indexOf('id="wLinkedCard"') === -1 && html.indexOf('id="wActivityCard"') !== -1);
 check('ACTIVITY the inspector panel exists in the wallet page and is filled from the real ledger entry',
   html.indexOf('id="activityInspector"') !== -1 && html.indexOf('id="activityDetailBody"') !== -1 &&
   appSrc.indexOf('function showActivityDetail(e, me)') !== -1 &&
@@ -118,10 +148,10 @@ check('SHEETS the scan step inside a sheet keeps the full guidance treatment (sc
   html.indexOf('id="wScanPillText"') !== -1);
 
 /* ---------- enrolment split screen (§B.2) ----------------------------- */
-check('ENROL the desktop split screen exists: brand + the three how-it-works lines left, form right',
+check('ENROL the desktop form is one centred column — the fresh design drops the split screen (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29; the how-it-works aside stays in the DOM, unshown)',
   html.indexOf('class="enroll-split"') !== -1 && html.indexOf('class="enroll-side"') !== -1 &&
-  html.indexOf('class="enroll-main"') !== -1 && css.indexOf('.enroll-split{display:grid;grid-template-columns:340px 1fr') !== -1 &&
-  css.indexOf('.enroll-side{display:none}') !== -1);
+  html.indexOf('class="enroll-main"') !== -1 && css.indexOf('.enroll-split{display:block}') !== -1 &&
+  css.indexOf('.enroll-side{display:none}') !== -1 && css.indexOf('#page-enrol .enroll-main{max-width:680px;margin:0 auto}') !== -1);
 check('ENROL the side panel lines are the v64 layered copy, verbatim',
   (html.match(/Face a light so your palm is clearly lit/g) || []).length === 2 &&
   (html.match(/There is nothing to line up: the app finds the hand by itself/g) || []).length >= 2 &&

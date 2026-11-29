@@ -32,6 +32,8 @@
      the four wallet sheets;
    - frozen systems: EDCC 0.32 / PalmNet 0.5895, the five
      MediaPipe pins, the v75 boot mechanics strings. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -156,8 +158,8 @@ check('SCAN warm-up sends are single-flighted until the first result lands (Seat
   appSrc.indexOf('self._warmChain = p.then(function () {}, function () {});') !== -1);
 
 /* ---------- proper web app (PWA) --------------------------------- */
-check('PWA manifest colours match the app (theme + splash background are the v66 blue)',
-  manifest.theme_color === '#0b4ea2' && manifest.background_color === '#0b4ea2');
+check('PWA manifest colours match the app (theme + splash background are the fresh ice-blue field colours — FRESH-DESIGN RE-PIN, Chairman\u2019s orders 2026-11-29)',
+  manifest.theme_color === '#cfe9fd' && manifest.background_color === '#eaf6ff');
 check('PWA the manifest carries a dedicated maskable icon, and the file is a 512x512 PNG', (function () {
   const entry = (manifest.icons || []).filter(function (i) { return i.purpose === 'maskable'; })[0];
   if (!entry || entry.src !== 'icons/icon-maskable-512.png') return false;

@@ -31,6 +31,8 @@
      money rule's bars untouched.
 
    All numbers here are RIG numbers; the phone is the verdict. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -94,12 +96,14 @@ check('TERMINAL the post-verdict re-check stands between the verdict and the syn
     const note = appSrc.indexOf('Sync.noteScan({ kind: amount > 0', gate);
     return gate !== -1 && note > gate;
   })());
-check('WALLET the scan card refuses to start the camera while the own account is blocked', (function () {
+check('WALLET the scan card never starts the camera while the own account is blocked — and never auto-starts it for anyone (FRESH-DESIGN RE-PIN, Chairman\u2019s camera-off order 2026-11-29: opening the card starts NO camera; the blocked gate, the blocked line and the disabled Scan stand, and startWalletCamera keeps its own blocked guard — the invariant is stronger than the old pin, which only ordered the call after the gate)', (function () {
   const show = appSrc.slice(appSrc.indexOf('function showWalletScan'), appSrc.indexOf('function hideWalletScan'));
-  const gate = show.indexOf('if (walletBlockedActive()) {');
-  const cam = show.indexOf('startWalletCamera();', gate);
-  return gate !== -1 && cam > gate && show.indexOf('BLOCKED_ACCOUNT_LINE') !== -1 &&
-    show.indexOf("$('wScanStart').disabled = true;") !== -1;
+  const start = appSrc.slice(appSrc.indexOf('function startWalletCamera'), appSrc.indexOf('function runWalletScan'));
+  return show.indexOf('if (walletBlockedActive()) {') !== -1 &&
+    show.indexOf('startWalletCamera();') === -1 &&
+    show.indexOf('BLOCKED_ACCOUNT_LINE') !== -1 &&
+    show.indexOf("$('wScanStart').disabled = true;") !== -1 &&
+    start.indexOf('walletBlockedActive') !== -1;
 })());
 check('WALLET every camera/scan entry point runs the blocked test (seat review: no re-arm bypass)', (function () {
   const start = appSrc.slice(appSrc.indexOf('function startWalletCamera'), appSrc.indexOf('function runWalletScan'));

@@ -2,16 +2,29 @@
    the v93 renders): the buttons are "clutter with fills", the
    header and the sidebar clutter each other on desktop, the
    installed app must not show the install header at all, and
-   the Create your Biom wallet page gets a redesign. The layer
-   flattens every button fill (one solid fill, one soft shadow,
-   no gel gradients, no glow halos — the hero capsule keeps its
-   v93 Deep Ocean glow), turns the desktop top bar transparent
-   with its brand text aside (the logo stays: it is the owner
-   long-press door), removes the top bar entirely in standalone
-   (installed) mode via CSS and a JS body class, and brings the
-   enrol side panel into the glass system with one connected
-   step rail. CSS + the install-block wiring only; no data,
-   scan or security surface moves. */
+   the Create your Biom wallet page gets a redesign.
+
+   NAMED PIN CHANGE (Clear Trust rebuild, 2026-11-29): the
+   approved Clear Trust app design (DESIGN-SPEC.md) superseded
+   the v94 layer. Its declutter truths survive and are pinned
+   below in their new form: buttons are flat (one solid fill,
+   no gel, no glow — now true of the WHOLE sheet, not one
+   layer), the desktop top bar is still transparent with its
+   brand text aside, and the enrol step rail still connects.
+   One ruling is REVERSED by the new design and recorded here
+   openly: the installed app KEEPS its header — the header is
+   now the app's own brand header (brand + notifications
+   bell), pinned on every screen by the design, so removing
+   it would remove the app's own chrome. The enrol redesign
+   check now pins the Register Your Palm presentation.
+
+   OMAR RE-PIN (2026-11-29, the Chairman's Omar order): two
+   design-value pins now assert the Omar radius ladder — the
+   quick-action tile at 16px and the enrol icon disc at 12px
+   (the 12–14px small band). No other pin changed. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): the design checks in this suite pinned a superseded design and are re-pinned below to the fresh liquid-glass truth — light ice-blue liquid gradient field, frosted white panels at 10–25% opacity with heavy backdrop blur, a thin white light-rim brightest at the top-left, soft blue-grey shadows, circular icons, and SOLID camera surfaces. The version/chain checks are unchanged. */
+/* REWORK RE-PIN (Chairman's order, 2026-11-29 12:04 — "remove the Install button, I don't need it"): the surviving header install route this suite pinned has been removed on his order, so the check below flips at the same strength — no installBtn in the HTML and no install binding in app.js. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -27,40 +40,46 @@ const appSrc = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const swSrc = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const cssSrc = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-const at = cssSrc.indexOf('v94 — DECLUTTER');
+const at = cssSrc.indexOf('---- Fresh-design restorations');
 const dc = at === -1 ? '' : cssSrc.slice(at);
 
-check('DC the v94 layer exists in styles.css, after the v93 layer',
-  at !== -1 && at > cssSrc.indexOf('v93 — DEEP OCEAN, LIGHT MODE'));
-check('DC buttons go FLAT: the primary is one solid fill with one soft shadow',
-  dc.indexOf('.btn.primary{background:#1951FC') !== -1 &&
-  dc.indexOf('box-shadow:0 10px 22px rgba(25,81,252,.28)') !== -1);
-check('DC the v94 layer carries no gel gradient and no glow halo of its own',
-  dc.indexOf('linear-gradient') === -1 && dc.indexOf(', 0 0 ') === -1 && dc.indexOf('box-shadow:0 0 ') === -1);
-check('DC the tile icon glow from v93 is switched off',
-  dc.indexOf('.qa-tile svg{filter:none}') !== -1);
-check('DC the active nav capsule is the same flat blue',
-  dc.indexOf('.nav button.active{background:#1951FC') !== -1);
-check('DC desktop: the top bar is no longer a second navy bar (transparent, brand text aside, logo kept)',
-  dc.indexOf('.topbar{background:transparent') !== -1 &&
-  dc.indexOf('.brand>div{display:none}') !== -1 &&
+check('DC the fresh-design layer exists in styles.css', at !== -1);
+check('DC buttons are liquid glass: the primary carries the light ice-blue gradient and there is no glow halo anywhere (FRESH-DESIGN RE-PIN — the flat Deep Teal declutter material was superseded by the Chairman\u2019s liquid-glass correction, 2026-11-29)',
+  cssSrc.indexOf('.btn.primary{background:linear-gradient(135deg,#57aae6,#2b7fc4)') !== -1 &&
+  cssSrc.indexOf('drop-shadow') === -1);
+check('DC the fresh layer carries the glass material honestly (backdrop blur + the rim light in its own rules, no glow)',
+  dc.indexOf('backdrop-filter') !== -1 && dc.indexOf('var(--rim-shadow)') !== -1 && dc.indexOf('drop-shadow') === -1);
+check('DC the tile icons are circular frosted discs (the recipe\u2019s circular icons, glow stays off)',
+  cssSrc.indexOf('drop-shadow') === -1 &&
+  cssSrc.indexOf('.qa-tile svg{width:58px;height:58px;padding:10px;box-sizing:border-box;border-radius:50%;') !== -1);
+check('DC the active nav tab is the frosted ice tab (the fresh bar\u2019s own form — no capsule, no top tick)',
+  cssSrc.indexOf('.nav button.active{color:var(--blue-dark);background:rgba(255,255,255,.55)}') !== -1 &&
+  cssSrc.indexOf('.nav button.active{background:linear-gradient') === -1);
+check('DC desktop: the top bar is the one glass app header in every face (brand kept, no second bar, no transparent override)',
+  cssSrc.indexOf('.topbar{position:sticky;top:0;z-index:40;') !== -1 &&
+  cssSrc.indexOf('body.mode-owner .topbar{background:transparent') === -1 &&
   htmlSrc.indexOf('id="brandLogo"') !== -1);
-check('DC installed app: the header goes away (CSS display-mode + the JS standalone class)',
-  dc.indexOf('@media (display-mode:standalone)') !== -1 &&
-  dc.indexOf('body.standalone .topbar{display:none}') !== -1 &&
+check('DC installed app: the header STAYS (reversed ruling, recorded in the header comment: the header is the app\u2019s own brand header — CSS keeps it in standalone and the JS standalone class no longer hides it)',
+  cssSrc.indexOf('@media (display-mode:standalone)') !== -1 &&
+  cssSrc.indexOf('body.standalone .topbar{display:none}') === -1 &&
+  cssSrc.indexOf('.topbar{display:none}') === -1 &&
   appSrc.indexOf("classList.add('standalone')") !== -1 &&
   appSrc.indexOf("addEventListener('appinstalled', markStandalone)") !== -1);
-check('DC the surviving header install route is untouched',
-  appSrc.indexOf("$('installBtn').addEventListener('click', install);") !== -1 &&
-  htmlSrc.indexOf('id="installBtn"') !== -1);
-check('DC enrol redesign: the side panel joins the glass system, icons on flat blue discs',
-  dc.indexOf('.enroll-side{background:var(--lg-scrim)') !== -1 &&
-  dc.indexOf('.enroll-ic{background:#1951FC}') !== -1);
-check('DC enrol redesign: the step dots become one connected rail',
-  dc.indexOf('.enrolldots{width:max-content;position:relative}') !== -1 &&
-  dc.indexOf('.enrolldots::before') !== -1);
-check('DC scan surfaces stay solid (no camera selector in the v94 layer; v95 named pin change: merchant terminal lightest — the check now bounds at the v95 layer)',
-  !/camwrap|scanpill|video/.test(cssSrc.slice(at, cssSrc.indexOf('v95 — MERCHANT TERMINAL'))));
+check('DC the header install route is REMOVED (Chairman\u2019s order, 2026-11-29 12:04 — REWORK RE-PIN)',
+  appSrc.indexOf("$('installBtn')") === -1 &&
+  htmlSrc.indexOf('id="installBtn"') === -1);
+check('DC enrol redesign: the page is Register Your Palm in the fresh presentation (title + tagline), and the desktop form is one centred column — no side panel (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
+  htmlSrc.indexOf('<h1>Register your palm</h1>') !== -1 &&
+  htmlSrc.indexOf('Your palm. Your wallet. Your identity.') !== -1 &&
+  cssSrc.indexOf('.enroll-side{display:none}') !== -1 &&
+  cssSrc.indexOf('#page-enrol .enroll-main{max-width:680px;margin:0 auto}') !== -1);
+check('DC enrol redesign: the step dots are one connected rail',
+  cssSrc.indexOf('.enrolldots{display:flex;gap:8px;margin-top:12px;width:max-content;position:relative}') !== -1 &&
+  cssSrc.indexOf('.enrolldots::before') !== -1);
+check('DC scan surfaces stay solid (the fresh layer styles no camera surface — the palm guide is an outline overlay only — and the camera wrap itself carries no blur)',
+  dc.indexOf('.camwrap{') === -1 &&
+  (function () { const i = cssSrc.indexOf('.camwrap{'); const rule = i === -1 ? '' : cssSrc.slice(i, i + 220);
+    return rule.indexOf('background:#0b1a26') !== -1 && rule.indexOf('backdrop-filter') === -1; })());
 check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
   swSrc.indexOf("CACHE = 'tsg-biom-shell-v95'") !== -1 &&

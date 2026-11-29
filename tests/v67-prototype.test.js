@@ -17,7 +17,26 @@
    written on success paths ONLY; the Settings actions; the
    merchant balance chain arithmetic on real-shaped records;
    and the scan-speed programme's two code facts (the deep
-   pre-warm and the concurrent impostor maxima). */
+   pre-warm and the concurrent impostor maxima).
+
+   v96 RE-PINS (2026-11-29, the Chairman's order — "I need my
+   new design for each page"; the approved design wins where
+   it conflicts): the NAV and WALLET checks below are re-pinned
+   to the design's composition — the customer tab set is Home ·
+   Activity · Community · Profile (Notifications ride the
+   topbar bell; Settings live inside Profile; the owner set
+   gains only the community exclusion and is otherwise the
+   v66 set verbatim); the wallet home's actions are the
+   design's five; the customer home hides nothing but the
+   loyalty chip and the desktop inspector (the facts card left
+   the DOM — its content is filled on Profile from the same
+   record); and the palm note's truth is now the design's:
+   the palm DOES open this wallet (Palm Scan to Enter) and
+   still approves every payment. Everything else in this
+   suite — inbox isolation, success-path writes, the merchant
+   balance chain, the speed facts — stands as written. */
+/* FRESH-DESIGN RE-PIN (Chairman’s orders, 2026-11-29 — the fresh-design order of 09:59, the forget-every-previous-design order of 10:01 and the liquid-glass aesthetic correction of 10:03): design/structure pins in this suite that named a superseded design (Clear Trust, the v96 layout, the Omar polish) are re-pinned below to the fresh liquid-glass truth at the same or greater strength. Behaviour, security, money and sync checks are unchanged. */
+
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -111,34 +130,38 @@ check('WIRING owner lock returns a merchant to the scanner',
 /* ---------- nav sets ---------------------------------------------- */
 (function () {
   const chrome = sliceBetween(appSrc, 'function applyFaceChrome()', 'function enterOwnerMode()');
-  check('NAV the owner face keeps its v66 set (no prototype tabs leak in)',
-    chrome.indexOf("p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance'") !== -1);
-  check('NAV the customer role shows Wallet / Inbox / Settings; the merchant role Scanner / Balance',
-    chrome.indexOf("(p === 'wallet' || p === 'inbox' || p === 'settings')") !== -1 &&
+  check('NAV the owner face keeps its v66 set (no prototype tabs leak in; v96 adds only the community exclusion)',
+    chrome.indexOf("p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance'") !== -1);
+  check('NAV the customer role shows the design\u2019s four tabs — Home / Activity / Community / Profile; the merchant role Scanner / Balance (v96 re-pin, Chairman\u2019s order 2026-11-29)',
+    chrome.indexOf("(p === 'wallet' || p === 'activity' || p === 'community' || p === 'account')") !== -1 &&
     chrome.indexOf("(p === 'scanner' || p === 'balance')") !== -1);
-  check('NAV the markup carries the four prototype tabs alongside the pinned eight',
-    ['wallet', 'activity', 'account', 'dashboard', 'enroll', 'terminal', 'registry', 'more', 'inbox', 'settings', 'scanner', 'balance']
-      .every(function (p) { return html.indexOf('data-page="' + p + '"') !== -1; }));
+  check('NAV the markup carries the design\u2019s four customer tabs alongside the owner set (v96 re-pin: inbox/settings nav buttons retired — the bell and Profile carry them)',
+    ['wallet', 'activity', 'community', 'account', 'dashboard', 'enroll', 'terminal', 'registry', 'more', 'scanner', 'balance']
+      .every(function (p) { return html.indexOf('data-page="' + p + '"') !== -1; }) &&
+    html.indexOf('data-page="inbox"') === -1 && html.indexOf('data-page="settings"') === -1);
   check('NAV the Inbox tab carries the unread badge element',
     html.indexOf('id="inboxBadge"') !== -1 && appSrc.indexOf('function updateInboxBadge()') !== -1);
 })();
 
 /* ---------- wallet home structure --------------------------------- */
-check('WALLET the shipped wallet actions are Add, Biom Pay, Scan, History, Loyalty (v90: Send Money removed by the Chairman, 2026-11-28)',
+check('WALLET the shipped wallet actions are the owner\u2019s fresh three — Add Money, Biom Pay, Strengthen Your Palm (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29; History and Community are nav destinations; Send Money stays removed per v90)',
   html.indexOf('id="wAddOpen"') !== -1 && html.indexOf('id="wSendOpen"') === -1 && html.indexOf('id="wPayOpen"') !== -1 &&
-  html.indexOf('id="wLoyaltyOpen"') !== -1);
-check('WALLET the customer-role home hides the extra tiles, points chip, linked/activity cards and close button (owner face untouched)',
-  css.indexOf('body.mode-customer.role-customer .balpoints,') !== -1 &&
-  css.indexOf('body.mode-customer.role-customer #wQuickScan,') !== -1 &&
-  css.indexOf('body.mode-customer.role-customer #wActivityCard,') !== -1 &&
-  css.indexOf('body.mode-customer.role-customer .qa-grid{grid-template-columns:repeat(3,1fr)}') !== -1 &&
-  html.indexOf('id="wQuickScan"') !== -1 && html.indexOf('id="wActivityCard"') !== -1);
-check('WALLET the facts card and greeting are customer-face markup filled from the live record',
-  html.indexOf('id="wFactsCard" data-face="customer"') !== -1 && html.indexOf('id="wHomeGreet"') !== -1 &&
-  appSrc.indexOf("$('wFactId')") !== -1 && appSrc.indexOf("$('wFactPalm')") !== -1 && appSrc.indexOf("$('wFactPhone')") !== -1);
-check('WALLET the honest palm note ships (and the false "palm opens this wallet" line does not)',
-  html.indexOf('Your palm approves every payment from this wallet') !== -1 &&
-  html.indexOf('Your palm opens this wallet') === -1 && appSrc.indexOf('Your palm opens this wallet') === -1);
+  html.indexOf('id="wStrengthenOpen"') !== -1 && html.indexOf('id="wQuickHistory"') === -1 && html.indexOf('id="wCommunityOpen"') === -1 &&
+  html.indexOf('id="wQuickScan"') === -1 && html.indexOf('id="wLoyaltyOpen"') === -1);
+check('WALLET the customer-role home hides only the desktop inspector — the loyalty chip is printed on the card face, and the cards and Close Wallet stay (FRESH-DESIGN RE-PIN, Chairman\u2019s order 2026-11-29)',
+  css.indexOf('body.mode-customer.role-customer #activityInspector{display:none!important}') !== -1 &&
+  css.indexOf('.qa-grid{display:grid;grid-template-columns:repeat(3,1fr)') !== -1 &&
+  css.indexOf('body.mode-customer.role-customer #wCloseWallet{display:none') === -1 &&
+  html.indexOf('id="wActivityCard"') !== -1 && html.indexOf('id="wCloseWallet"') !== -1);
+check('WALLET the greeting is filled from the live record; the facts card\u2019s content moved to Profile, filled from the same record (v96 re-pin)',
+  html.indexOf('id="wHomeGreet"') !== -1 && html.indexOf('id="wFactsCard"') === -1 &&
+  appSrc.indexOf("$('wHomeGreet')") !== -1 &&
+  appSrc.indexOf("$('acBiomId')") !== -1 && appSrc.indexOf("$('acPalmHand')") !== -1 &&
+  appSrc.indexOf("$('acCoverage')") !== -1 && appSrc.indexOf('guidedCoverageCount(me.id)') !== -1);
+check('WALLET the honest palm note ships — and at v96 the palm DOES open this wallet, so the entry copy says so while the payment truth stands (v96 re-pin)',
+  html.indexOf('the wallet opens only for its own palm') !== -1 &&
+  appSrc.indexOf('Only the palm registered to this profile opens it.') !== -1 &&
+  appSrc.indexOf('Only your palm can authorise a payment from your wallet.') !== -1);
 
 /* ---------- inbox factory ------------------------------------------ */
 const inboxSrc = appSrc.slice(appSrc.indexOf('/* INBOX-BEGIN'), appSrc.indexOf('/* INBOX-END */'));

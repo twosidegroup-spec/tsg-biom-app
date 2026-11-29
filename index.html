@@ -16,7 +16,7 @@
 <meta name="referrer" content="no-referrer">
 <title>TSG Biom — Palmprint for Stores</title>
 <meta name="description" content="TSG Biom by TwoSide Group: hardware-free palmprint enrollment and verification through a phone or tablet camera, with bKash / Nagad Biom Pay for pharmacies, retail, supermarkets and malls.">
-<meta name="theme-color" content="#0b4ea2">
+<meta name="theme-color" content="#cfe9fd">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -42,10 +42,10 @@
      styles.css) that fades it at 6 s even if no script runs;
      pointer-events:none means even a failed removal can never
      block the app underneath. -->
-<div id="bootSplash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:#0b4ea2;color:#ffffff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;pointer-events:none;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;animation:bootSplashFailOpen .45s ease 6s forwards">
+<div id="bootSplash" aria-hidden="true" style="position:fixed;inset:0;z-index:9999;background:linear-gradient(160deg,#f2faff 0%,#dcefff 45%,#cbe9fd 75%,#eaf7ff 100%);color:#0d3a56;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;pointer-events:none;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;animation:bootSplashFailOpen .45s ease 6s forwards">
   <div style="font-size:30px;font-weight:800;letter-spacing:2px">TSG BIOM</div>
   <div style="font-size:12px;letter-spacing:4px;opacity:.85">TWOSIDE GROUP</div>
-  <div style="width:120px;height:3px;background:rgba(255,255,255,.35);margin-top:14px"><div style="width:40%;height:100%;background:#ffffff"></div></div>
+  <div style="width:120px;height:3px;background:rgba(13,58,86,.16);margin-top:14px"><div style="width:40%;height:100%;background:#2b7fc4"></div></div>
 </div>
 <header class="topbar">
   <div class="brand" id="brandLogo">
@@ -53,7 +53,8 @@
     <div>TSG BIOM<small>TWOSIDE GROUP</small></div>
   </div>
   <div class="spacer"></div>
-  <button class="btn small" id="installBtn">Install App</button>
+  <button class="iconbtn" id="topBell" data-go="inbox" aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4 1.2 5.4 2 6.5H4c.8-1.1 2-2.5 2-6.5"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0"/></svg><span class="navbadge hidden" id="inboxBadge">0</span></button>
+  <button class="iconbtn" id="topSettings" data-go="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h4M14 17h6"/><circle cx="15" cy="7" r="2.4"/><circle cx="11" cy="17" r="2.4"/></svg></button>
 </header>
 
 <div id="ownerBar" class="ownerbar hidden" role="status">
@@ -62,11 +63,10 @@
 </div>
 
 <nav class="nav" id="mainNav">
-  <button data-page="wallet" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg>Wallet</button>
-  <button data-page="activity" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.1 2"/></svg>Activity</button>
-  <button data-page="account" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.7-3.4 3.4-5.2 7-5.2s6.3 1.8 7 5.2"/></svg>My Account</button>
-  <button data-page="inbox" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4 1.2 5.4 2 6.5H4c.8-1.1 2-2.5 2-6.5"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0"/></svg>Inbox<span class="navbadge hidden" id="inboxBadge">0</span></button>
-  <button data-page="settings" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8"/></svg>Settings</button>
+  <button data-page="wallet" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span data-i18n="navHome">Home</span></button>
+  <button data-page="activity" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.1 2"/></svg><span data-i18n="navActivity">Activity</span></button>
+  <button data-page="community" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg><span data-i18n="navCommunity">Community</span></button>
+  <button data-page="account" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.7-3.4 3.4-5.2 7-5.2s6.3 1.8 7 5.2"/></svg><span data-i18n="navProfile">Profile</span></button>
   <button data-page="dashboard" data-face="owner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>Home</button>
   <button data-page="enroll" data-face="owner"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M4 20c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><path d="M18.5 5v6M15.5 8h6"/></svg>regBIOM</button>
   <button data-page="terminal" data-face="owner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>takeBIOM</button>
@@ -82,86 +82,81 @@
        on every surface where records are created. Text is set by
        renderSyncStatus from the sync engine's indicator(). -->
   <div id="syncIndicator" class="sync-indicator kind-pending" role="status" aria-live="polite" aria-label="Sync status"><span class="sync-dot" aria-hidden="true"></span><span id="syncIndicatorText">Checking sync…</span></div>
-  <!-- ROLE CHOICE (v67) -->
+  <!-- ROLE CHOICE (v67; recomposed on the Chairman's verdict,
+       2026-11-29 12:04 — a centred welcome: brand mark, one short
+       line, two large glass choice tiles; no hero panel, no prose) -->
   <section class="page" id="page-role">
-    <div class="rolewrap">
-      <div class="rolehero">
-        <svg class="rolehero-arcs" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#ffffff" stroke-width="1.6"><circle cx="170" cy="10" r="42"/><circle cx="170" cy="10" r="74"/><circle cx="170" cy="10" r="106"/><circle cx="170" cy="10" r="138"/></g></svg>
-        <div class="rolehero-brand">TSG BIOM<small>TWOSIDE GROUP</small></div>
-        <h1 class="rolehero-title">Welcome to TSG Biom</h1>
-        <p class="rolehero-sub">Pay and get paid with your palm — no card, no PIN, no password. Choose how you are using the app today.</p>
+    <div class="greetwrap">
+      <div class="greetmark"><img src="icons/icon-192.png" alt="TSG Biom logo"></div>
+      <div class="greetbrand">TSG BIOM<small>TWOSIDE GROUP</small></div>
+      <h1 class="greettitle">Welcome</h1>
+      <p class="greetline">Pay with your palm — no card, no PIN.</p>
+      <div class="choicegrid">
+        <button class="choicetile" id="roleCustomer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg>
+          <span>Customer</span>
+        </button>
+        <button class="choicetile" id="roleMerchant">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>
+          <span>Merchant</span>
+        </button>
       </div>
-      <button class="rolecard" id="roleCustomer">
-        <span class="roleic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg></span>
-        <span class="rolecard-main"><span class="rolecard-title">I am a Customer</span><span class="rolecard-sub">Open your palm wallet — add money, send money and pay with your palm.</span></span>
-        <span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
-      </button>
-      <button class="rolecard" id="roleMerchant">
-        <span class="roleic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg></span>
-        <span class="rolecard-main"><span class="rolecard-title">I am a Merchant</span><span class="rolecard-sub">Scan customer palms at the counter and see every payment you receive.</span></span>
-        <span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
-      </button>
-      <p class="rolefoot">New here? Choose Customer and register — your name, your phone number, then your palm. It takes about a minute, and your palm is stored as a sealed palm code, never as a photo.</p>
+      <p class="greetfoot">New here? Choose Customer to register your palm.</p>
     </div>
   </section>
 
   <!-- WALLET (DEMO) -->
   <section class="page active" id="page-wallet">
-    <h1>My Biom Wallet</h1>
-    <p class="sub">Your Biom ID is your wallet account — it opens directly — no scan to enter; your palm is asked for only when money moves. Balances are <b>demo money inside this app — not real funds</b>.</p>
+    <h1 data-i18n="walletTitle">My Biom Wallet</h1>
+    <p class="sub">Demo money — not real funds.</p>
 
     <div id="walletLocked" class="card">
-      <h2>Open your wallet</h2>
-      <p class="sub">Your wallet lives on this device and opens without a scan — tap your name to open it. Your palm is only needed when you pay or add money.</p>
+      <h2>Welcome back!</h2>
+      <p class="sub">Scan your palm to enter your wallet — the wallet opens only for its own palm.</p>
       <h2 style="margin-top:22px">Choose your wallet</h2>
       <div id="walletProfilesSkeleton" class="profilecards" aria-hidden="true"><div class="skelcard"></div><div class="skelcard"></div></div>
       <div id="walletProfiles" class="profilecards"></div>
-      <p class="sub" style="margin-top:16px">No palm registered yet? <button class="btn small" data-go="enroll">Register a palm</button> — registration issues your Biom ID and creates your wallet at balance 0.</p>
+      <p class="sub" style="margin-top:16px">New here? <button class="btn small" data-go="enroll">Register your palm</button></p>
     </div>
 
     <div id="walletHome" class="hidden">
-      <div class="balcard">
-        <svg class="balcard-arcs" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#ffffff" stroke-width="1.6"><circle cx="178" cy="-6" r="40"/><circle cx="178" cy="-6" r="70"/><circle cx="178" cy="-6" r="100"/><circle cx="178" cy="-6" r="130"/></g></svg>
+      <div class="wgreet">
         <div class="balgreet" id="wHomeGreet"></div>
-        <div class="balcard-top">
-          <span class="balcard-brand">regBIOM</span>
-          <button class="avatarbtn" id="wHomeAvatar" aria-label="Open My Account" title="My Account">--</button>
+        <button class="avatarbtn" id="wHomeAvatar" aria-label="Open My Account" title="My Account">--</button>
+      </div>
+      <div class="balcard">
+        <div class="cardface-top">
+          <span class="cardface-brand">TSG BIOM<small>TWOSIDE GROUP</small></span>
+          <span class="cardface-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></span>
         </div>
-        <div class="ballabel">Available Balance</div>
-        <div class="balrow">
-          <div class="balnum" id="wHomeBalance">BDT 0</div>
+        <div class="balcard-labelrow">
+          <span class="ballabel">Available Balance</span>
           <button class="eyebtn" id="wBalEye" aria-label="Hide or show the balance" title="Hide / show balance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
         </div>
-        <div class="balholder" id="wHomeName"></div>
-        <div class="balid">Biom ID: <span id="wHomeId"></span></div>
-        <div class="balpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.2"/><path d="M8.8 13.2 7 21l5-2.6L17 21l-1.8-7.8"/></svg><span id="wHomePoints">0 pts</span><span class="balpoints-lbl">Palm Loyalty</span></div>
+        <div class="balrow">
+          <div class="balnum" id="wHomeBalance">BDT 0</div>
+        </div>
         <div class="balnote">Demo balance · Demo money — not real funds</div>
+        <div class="cardface-foot">
+          <div class="balmeta">
+            <div class="balholder" id="wHomeName"></div>
+            <div class="balid">Biom ID&nbsp;&nbsp;<span id="wHomeId"></span></div>
+          </div>
+          <div class="balpoints"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.2"/><path d="M8.8 13.2 7 21l5-2.6L17 21l-1.8-7.8"/></svg><span id="wHomePoints">0 pts</span><span class="balpoints-lbl">Palm Loyalty</span></div>
+        </div>
       </div>
       <div id="wHomeBlocked" class="blockedcard hidden" role="alert"></div>
       <div id="wHomeMsg" style="margin-top:12px"></div>
       <div class="qa-grid">
-        <button class="qa-tile" id="wAddOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 8.4v7.2M8.4 12h7.2"/></svg><span>Add Money</span></button>
-        <button class="qa-tile" id="wPayOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg><span>Biom Pay</span></button>
-        <button class="qa-tile" id="wQuickScan"><svg viewBox="0 0 24 24" aria-hidden="true" class="palmicon"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg><span>Scan Palm</span></button>
-        <button class="qa-tile" id="wQuickHistory"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.1 2"/></svg><span>History</span></button>
-        <button class="qa-tile" id="wLoyaltyOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5.2"/><path d="M8.8 13.2 7 21l5-2.6L17 21l-1.8-7.8"/></svg><span>Palm Loyalty</span></button>
-      </div>
-      <div class="card seccard" id="wFactsCard" data-face="customer">
-        <h2>Your wallet</h2>
-        <div class="wrow"><span class="wrow-k">Biom ID</span><span class="wrow-v num" id="wFactId">—</span></div>
-        <div class="wrow"><span class="wrow-k">Registered palm</span><span class="wrow-v" id="wFactPalm">—</span></div>
-        <div class="wrow"><span class="wrow-k">Phone</span><span class="wrow-v num" id="wFactPhone">—</span></div>
-        <div class="hintrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg><span>Your palm approves every payment from this wallet — no PIN, no password to remember.</span></div>
-      </div>
-      <button class="btn" id="wCloseWallet" style="margin-top:12px">Close Wallet / Switch User</button>
-      <div class="card seccard" id="wLinkedCard">
-        <h2>Linked Wallets</h2>
-        <div id="wHomeAccounts"></div>
+        <button class="qa-tile" id="wAddOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 8.4v7.2M8.4 12h7.2"/></svg><span data-i18n="qaAdd">Add Money</span></button>
+        <button class="qa-tile" id="wStrengthenOpen"><svg viewBox="0 0 24 24" aria-hidden="true" class="palmicon"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg><span data-i18n="qaStrengthen">Strengthen Your Palm</span></button>
+        <button class="qa-tile" id="wPayOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg><span data-i18n="qaPay">Biom Pay</span></button>
       </div>
       <div class="card seccard" id="wActivityCard">
-        <h2>Recent Activity</h2>
+        <h2 data-i18n="recentTx">Recent Activities</h2>
         <div id="wHomeStatement"></div>
       </div>
+      <button class="btn" id="wCloseWallet" style="margin-top:12px">Close Wallet / Switch User</button>
       <aside class="card seccard hidden" id="activityInspector" aria-label="Activity detail">
         <h2>Activity detail</h2>
         <div class="kv" id="activityDetailBody"></div>
@@ -171,7 +166,7 @@
 
     <div id="walletAdd" class="card hidden" role="dialog" aria-modal="true" aria-label="Add Money">
       <h2>Add Money (demo)</h2>
-      <p class="sub">Demo money — not real funds. Nothing here contacts a real account or moves real money. The amount lands in your wallet only after <b>your own palm</b> verifies.</p>
+      <p class="sub">Demo money — not real funds. Your palm authorises the add.</p>
       <p class="balanceline">Current balance: <b id="wAddBalance">BDT 0</b></p>
       <label>Amount (BDT)</label>
       <input id="wAddAmount" type="number" min="1" placeholder="e.g. 500">
@@ -182,15 +177,11 @@
         <button type="button" class="chip" data-amt="5000">BDT 5,000</button>
       </div>
       <p class="balanceline" id="wAddProjected" style="margin-top:10px"></p>
-      <label>From funding account</label>
-      <select id="wAddAccountSelect"></select>
-      <h2 style="margin-top:20px">Link a new funding account</h2>
-      <div class="row">
-        <div><label>Source type</label>
-          <select id="wAddType"><option>bKash</option><option>Nagad</option><option>Bank</option><option>Card</option></select></div>
-        <div><label>Account name / number — a label you choose</label><input id="wAddLabel" placeholder="e.g. My bKash — 01933…"></div>
+      <p class="balanceline" id="wAddFromLine" style="margin-top:10px"></p>
+      <div id="wAddNoAccount" class="hidden" style="margin-top:10px">
+        <div class="notice">No funding account is linked to this wallet yet. Link one in Profile → Linked wallets.</div>
+        <button class="btn" id="wAddGoLink" style="margin-top:10px">Go to Linked Wallets</button>
       </div>
-      <button class="btn" id="wLinkAccount" style="margin-top:12px">Link This Account</button>
       <div class="feerow"><span>Fee</span><b>BDT 0</b></div>
       <p class="sub" style="margin:0">Demo money moves inside this app only — no fee is charged and no real account is contacted.</p>
       <div id="wAddMsg" style="margin-top:12px"></div>
@@ -203,7 +194,7 @@
 
     <div id="walletPay" class="card hidden" role="dialog" aria-modal="true" aria-label="Biom Pay">
       <h2>Biom Pay (demo)</h2>
-      <p class="sub">Pay a partner store from your wallet: choose the store, enter the amount, then scan <b>your own palm</b> to authorise — the same strict money rule as every Biom Pay payment. Demo money — not real funds.</p>
+      <p class="sub">Choose the store, enter the amount, scan your palm to authorise. Demo money — not real funds.</p>
       <p class="balanceline">Your balance: <b id="wPayBalance">BDT 0</b></p>
       <label>Partner store</label>
       <select id="wPayStore"></select>
@@ -230,6 +221,13 @@
         <div><button class="btn" id="wPayBack">Back</button></div>
         <div><button class="btn primary" id="wPayScan">Scan My Palm to Pay</button></div>
       </div>
+      <div id="wPayConfirm" class="hidden" style="margin-top:16px">
+        <div class="notice"><b>Your palm authorised this payment.</b> <span id="wPayConfirmText"></span> Nothing has been paid yet — confirm to complete it.</div>
+        <div class="row" style="margin-top:12px">
+          <div><button class="btn" id="wPayConfirmCancel">Cancel</button></div>
+          <div><button class="btn primary" id="wPayConfirmBtn">Confirm and pay</button></div>
+        </div>
+      </div>
     </div>
 
     <div id="walletScanCard" class="card hidden" role="dialog" aria-modal="true" aria-label="Palm scan">
@@ -247,6 +245,7 @@
       <div class="scanpill" id="wScanPill"><span class="scanpill-dot"></span><span id="wScanPillText">Ready</span><span class="scantimer" id="wScanTimer"></span></div>
       <div class="camwrap"><video id="wScanVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+        <div class="palmguide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="wScanStatus">Camera not started.</div></div>
       <div class="scaninds">
         <div class="scanind" id="wIndHand"><span class="dot"></span><span class="indtxt">Hand detected</span></div>
@@ -263,21 +262,87 @@
     </div>
   </section>
 
+  <!-- PAYMENT HISTORY (Activity) -->
+  <section class="page" id="page-activity">
+    <h1 data-i18n="historyTitle">Payment History</h1>
+    <div id="activityLocked" class="card">
+      <h2>No wallet is open</h2>
+      <p class="sub" style="margin:0">Open your wallet first.</p>
+      <button class="btn primary big" data-go="wallet" style="margin-top:14px">Go to My Wallet</button>
+    </div>
+    <div id="activityOpen" class="hidden">
+      <input id="histSearch" type="search" placeholder="Search by name, store, reference or amount" aria-label="Search payment history">
+      <div class="histfilters" role="group" aria-label="Filter payment history">
+        <button type="button" class="hchip on" data-hfilter="all">All</button>
+        <button type="button" class="hchip" data-hfilter="received">Received</button>
+        <button type="button" class="hchip" data-hfilter="sent">Sent</button>
+        <button type="button" class="hchip" data-hfilter="pending">Pending</button>
+      </div>
+      <div class="card seccard" style="margin-top:14px">
+        <div id="histList"></div>
+        <div id="histEmpty" class="hidden">
+          <p class="sub" style="margin:0"><b>No transactions yet.</b></p>
+        </div>
+        <div id="histNoMatch" class="hidden">
+          <p class="sub" style="margin:0">No transactions match this search or filter.</p>
+        </div>
+      </div>
+      <aside class="card seccard hidden" id="histInspector" aria-label="Transaction detail">
+        <h2>Transaction detail</h2>
+        <div class="kv" id="histDetailBody"></div>
+        <button class="btn" id="histDetailClose" style="margin-top:10px">Close detail</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- COMMUNITY -->
+  <section class="page" id="page-community">
+    <h1 data-i18n="communityTitle">Community</h1>
+    <p class="sub">Chat is stored only on this device — there is no chat server.</p>
+    <div id="communityLocked" class="card">
+      <h2>No wallet is open</h2>
+      <p class="sub" style="margin:0">Open your wallet first.</p>
+      <button class="btn primary big" data-go="wallet" style="margin-top:14px">Go to My Wallet</button>
+    </div>
+    <div id="communityOpen" class="hidden">
+      <div class="commtabs" role="tablist" aria-label="Community chats">
+        <button type="button" class="commtab on" id="commTabGeneral" role="tab">Community</button>
+        <button type="button" class="commtab" id="commTabSupport" role="tab">Support</button>
+      </div>
+      <div class="card chatcard">
+        <div id="chatThread" class="chatthread" aria-live="polite"></div>
+        <div id="chatEmpty" class="hidden">
+          <p class="sub" style="margin:0">No messages yet.</p>
+        </div>
+        <div id="voiceRecBar" class="voicerec hidden">
+          <span class="recdot" aria-hidden="true"></span><span id="voiceRecText">Recording… 0.0s</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn small" id="voiceCancel">Cancel</button>
+          <button type="button" class="btn small primary" id="voiceSend">Send voice note</button>
+        </div>
+        <div class="chatcomposer">
+          <button type="button" class="iconbtn micbtn" id="chatMic" aria-label="Record a voice note" title="Voice note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+          <input id="chatInput" type="text" placeholder="Write a message" aria-label="Write a message">
+          <button type="button" class="btn primary" id="chatSend">Send</button>
+        </div>
+        <div id="chatMsg" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- INBOX (v67) -->
   <section class="page" id="page-inbox">
-    <h1>Inbox</h1>
-    <p class="sub">Notifications from your wallet — every one of them written by a real money event on this device. Nothing here is a promotion or an advert.</p>
+    <h1>Notifications</h1>
     <div id="inboxLocked" class="card">
       <h2>No wallet is open</h2>
-      <p class="sub" style="margin:0">Open your wallet first — your notifications belong to your wallet profile.</p>
+      <p class="sub" style="margin:0">Open your wallet first.</p>
       <button class="btn primary big" data-go="wallet" style="margin-top:14px">Go to My Wallet</button>
     </div>
     <div id="inboxOpen" class="hidden">
       <div class="card seccard" style="margin-top:0">
         <div id="inboxList"></div>
         <div id="inboxEmpty" class="hidden">
-          <p class="sub" style="margin:0 0 6px"><b>No notifications yet.</b></p>
-          <p class="sub" style="margin:0">When you add money, send money, pay, or receive money, it will appear here.</p>
+          <p class="sub" style="margin:0"><b>No notifications yet.</b></p>
         </div>
       </div>
       <p class="sub" style="margin-top:14px">You are all caught up. Amounts are demo money inside this app — not real funds.</p>
@@ -287,10 +352,9 @@
   <!-- SETTINGS (v67) -->
   <section class="page" id="page-settings">
     <h1>Settings</h1>
-    <p class="sub">Your profile and this device's accounts.</p>
     <div id="settingsLocked" class="card">
       <h2>No wallet is open</h2>
-      <p class="sub" style="margin:0">Open your wallet first — settings belong to your wallet profile.</p>
+      <p class="sub" style="margin:0">Open your wallet first.</p>
       <button class="btn primary big" data-go="wallet" style="margin-top:14px">Go to My Wallet</button>
     </div>
     <div id="settingsOpen" class="hidden">
@@ -315,7 +379,7 @@
           <button class="setrow" id="setPayWalletRow"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg></span><span class="setlbl">Biom Pay wallet</span><span class="setval" id="setPayWalletVal">Not linked</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div id="payWalletPanel" class="hidden" style="margin-top:12px">
-          <p class="sub" style="margin:0 0 10px">Link the bKash or Nagad wallet that Wallet Pay pays from. This is your Biom Pay wallet — it is separate from the funding accounts you link for Add Money.</p>
+          <p class="sub" style="margin:0 0 10px">Link the bKash or Nagad wallet that Biom Pay pays from.</p>
           <label for="payWalletProvider">Provider</label>
           <select id="payWalletProvider"><option value="">Choose provider</option><option value="bKash">bKash</option><option value="Nagad">Nagad</option></select>
           <label for="payWalletNumber" style="margin-top:12px">Wallet number</label>
@@ -338,7 +402,6 @@
         <div class="setlist">
           <button class="setrow danger" id="setLogoutRow"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 8l-4 4 4 4M6 12h11"/></svg></span><span class="setlbl">Log out</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
-        <p class="sub" style="margin:10px 0 0">Logging out closes your wallet on this screen and returns to the role choice. Your registration and wallet stay safely on this device.</p>
       </div>
       <div class="card seccard">
         <h2>Research mode — simulation period</h2>
@@ -366,6 +429,7 @@
         <div id="delMsg" style="margin-top:10px"></div>
         <p class="sub" style="margin:10px 0 0">Only this account is deleted. Other accounts on this device are not touched.</p>
       </div>
+      <div class="versionline">TSG Biom · App v95 · TwoSide Group</div>
     </div>
   </section>
 
@@ -373,12 +437,12 @@
   <section class="page" id="page-account">
     <div class="acctbar">
       <button class="backbtn" id="acBack" aria-label="Back to wallet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <h1>My Account</h1>
+      <h1 data-i18n="profileTitle">Profile</h1>
     </div>
 
     <div id="accountLocked" class="card">
       <h2>No wallet is open</h2>
-      <p class="sub" style="margin:0">No wallet is open yet. When several profiles are registered on this device, open yours from the Wallet page — tap your profile there; it opens directly, no scan.</p>
+      <p class="sub" style="margin:0">Open your wallet first.</p>
       <button class="btn primary big" id="acOpenWallet" style="margin-top:14px">Go to My Wallet</button>
     </div>
 
@@ -388,6 +452,7 @@
         <div class="accthead-txt">
           <div class="acctname" id="acName"></div>
           <div class="acctphone" id="acPhone"></div>
+          <div class="acctphone" id="acEmail"></div>
           <div id="acVerified" style="margin-top:6px"></div>
         </div>
       </div>
@@ -400,8 +465,11 @@
         </div>
         <div class="kv" style="margin-top:12px">
           <b>Biom ID:</b> <span id="acBiomId"></span><br>
-          <b>Registered palm:</b> <span id="acPalmHand"></span>
+          <b>Registered palm:</b> <span id="acPalmHand"></span><br>
+          <b>Palm Capture Coverage:</b> <span id="acCoverage">0 of 4</span>
         </div>
+        <div class="progress" style="margin:10px 0 2px"><i id="acCoverageBar"></i></div>
+        <div id="acStrengthenNote"></div>
         <div id="acPalmActions" class="row" style="margin-top:14px"></div>
       </div>
 
@@ -410,15 +478,28 @@
         <div class="setlist">
           <button class="setrow" data-acct-toggle="info"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.7-3.4 3.4-5.2 7-5.2s6.3 1.8 7 5.2"/></svg></span><span class="setlbl">Personal Information</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <div class="setdetail hidden" id="acDetail-info"><div class="kv" id="acInfoBody"></div></div>
-          <button class="setrow" id="acRowLinked"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg></span><span class="setlbl">Linked Wallets</span><span class="setval" id="acLinkedVal"></span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
+          <button class="setrow" data-acct-toggle="linked"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18"/><circle cx="16.6" cy="15" r="1.1"/></svg></span><span class="setlbl">Linked Wallets</span><span class="setval" id="acLinkedVal"></span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
+          <div class="setdetail hidden" id="acDetail-linked">
+            <div id="acLinkedBody"></div>
+            <h3 style="margin:16px 0 4px;font-size:15px">Link a funding account</h3>
+            <p class="sub" style="margin:0 0 8px">Linking is a label on this device — no real account is contacted.</p>
+            <div class="row">
+              <div><label>Source type</label>
+                <select id="pfType"><option>bKash</option><option>Nagad</option><option>Bank</option><option>Card</option></select></div>
+              <div><label>Account name / number — a label you choose</label><input id="pfLabel" placeholder="e.g. My bKash — 01933…"></div>
+            </div>
+            <button class="btn" id="pfLinkBtn" style="margin-top:12px">Link This Account</button>
+            <div id="pfLinkMsg" style="margin-top:10px"></div>
+          </div>
           <button class="setrow" data-acct-toggle="limits"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a8 8 0 1 1 16 0"/><path d="M12 14l4-4"/><path d="M3 19h18"/></svg></span><span class="setlbl">Daily Limit</span><span class="setval" id="acLimitsVal"></span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <div class="setdetail hidden" id="acDetail-limits"><div class="kv" id="acLimitsBody"></div></div>
           <button class="setrow" data-acct-toggle="security"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 2.8v5.4c0 4.6-3 8-7 9.8-4-1.8-7-5.2-7-9.8V5.8Z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span><span class="setlbl">Security</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <div class="setdetail hidden" id="acDetail-security"><div class="kv" id="acSecBody"></div></div>
-          <button class="setrow" data-acct-toggle="notif"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 4 1.4 5.6 2.4 6.6H3.6C4.6 15.6 6 14 6 10Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg></span><span class="setlbl">Notifications</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
-          <div class="setdetail hidden" id="acDetail-notif"><p class="sub" style="margin:0">TSG Biom sends no notifications. Scan results are announced on screen and by voice on this device. Every scan also syncs in the background to your TSG Biom server — sealed palm codes only, never a palm image.</p></div>
-          <button class="setrow" data-acct-toggle="lang"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span><span class="setlbl">Language</span><span class="setval">English</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
-          <div class="setdetail hidden" id="acDetail-lang"><p class="sub" style="margin:0">The app interface is English. Bangla is not available in this build.</p></div>
+          <div class="setrow setrow-static"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 4 1.4 5.6 2.4 6.6H3.6C4.6 15.6 6 14 6 10Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg></span><span class="setlbl">Notifications</span><span class="setval" id="acNotifVal">On</span><label class="switch"><input type="checkbox" id="acNotifSwitch" checked><span class="switch-track" aria-hidden="true"></span></label></div>
+          <p class="sub" style="margin:8px 0 0">This app's own wallet events on the Notifications page — nothing leaves the device.</p>
+          <div class="setrow setrow-static"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span><span class="setlbl">Language</span><span class="segctl" role="group" aria-label="Language"><button type="button" id="langEn" class="on">English</button><button type="button" id="langBn">বাংলা</button></span></div>
+          <p class="sub" style="margin:8px 0 0">Bangla translates the app's main labels and headings; detailed explanations stay in English in this build.</p>
+          <button class="setrow" id="acRowSettings"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8"/></svg></span><span class="setlbl">All settings</span><span class="setval">Biom Pay wallet, research, delete</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <button class="setrow owner-only" data-go="more"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8a7 7 0 0 1 12 3M17 16a7 7 0 0 1-12-3"/><path d="M19 4v5h-5M5 20v-5h5"/></svg></span><span class="setlbl">Scan Sync</span><span class="setval">Owner mode</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <button class="setrow" id="acRowHelp"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.4A2.5 2.5 0 1 1 12 12.4V14"/><circle cx="12" cy="17" r=".4"/></svg></span><span class="setlbl">Help and Support</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <button class="setrow danger" id="acLogout"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 8l-4 4 4 4M6 12h11"/></svg></span><span class="setlbl">Log Out</span></button>
@@ -436,7 +517,7 @@
   <!-- DESK (HOME) -->
   <section class="page owner-only" id="page-dashboard">
     <h1>TSG Biom Desk</h1>
-    <p class="sub">Registration desk and payment counter for this store. Everything is stored <b>on this device</b> — enroll and verify on the same device.</p>
+    <p class="sub">Registration desk and payment counter for this store — everything is stored <b>on this device</b>.</p>
     <div class="desk-actions">
       <button class="bigaction register" data-go="enroll">
         <span class="ba-title">Register Person</span>
@@ -456,8 +537,8 @@
     </div>
     <div class="card" style="margin-top:16px">
       <h2>Live modes</h2>
-      <p style="margin:0 0 8px"><span class="badge ok">Palm Loyalty — LIVE</span> <span class="sub">Verified palm scans and completed Biom Pay payments earn loyalty points automatically. Every earn is recorded in the customer's points statement — see My Account → Palm Loyalty.</span></p>
-      <p style="margin:0"><span class="badge warn">Palm Pay — Biometric Authorised — Pending Provider Settlement</span> <span class="sub">Payments are authorised by the biometric scan and recorded on this device; money moves only when the official bKash / Nagad merchant connection is live.</span></p>
+      <p style="margin:0 0 8px"><span class="badge ok">Palm Loyalty — LIVE</span> <span class="sub">Verified scans and Biom Pay payments earn points automatically. Every earn is recorded in the customer's statement.</span></p>
+      <p style="margin:0"><span class="badge warn">Palm Pay — Biometric Authorised — Pending Provider Settlement</span> <span class="sub">Payments are authorised by the palm scan and recorded on this device; money moves only when the official bKash / Nagad merchant connection is live.</span></p>
     </div>
     <div class="card" style="margin-top:16px">
       <h2>Recent activity</h2>
@@ -596,8 +677,9 @@
         </div>
       </aside>
       <div class="enroll-main">
-    <h1>Create your Biom wallet</h1>
-    <p class="sub">One-time registration — your name, your phone number, then your palm. Completing it creates your Biom ID and your wallet, and you will not be asked again.</p>
+    <h1>Register your palm</h1>
+    <p class="regtag">Your palm. Your wallet. Your identity.</p>
+    <p class="sub">Create your Biom wallet — name, phone, then your palm.</p>
     <div class="progresslabel" id="enrollProgress">Step 1 of 3 — Your details</div>
     <div class="enrolldots" aria-hidden="true"><span class="enrolldot on">1</span><span class="enrolldot">2</span><span class="enrolldot">3</span></div>
     <div class="progress" style="margin:10px 0 16px"><i id="enrollProgressBar"></i></div>
@@ -627,7 +709,18 @@
       </div>
       <p class="sub cust-hide" style="margin-top:10px">Above a limit, a Palm Pay payment is not created on palm alone — it is refused. Leave blank for no limit.</p>
       <div id="enrollDetailsError"></div>
-      <button class="btn primary" id="enrollDetailsNext">Continue to Palm Scan</button>
+      <div class="consentbox">
+        <label class="check"><input type="checkbox" id="enConsent"> <span>I agree to the <b>Biometric Data Policy</b> and <b>Privacy Policy</b> — my palm is stored as a sealed palm code, never as a photo.</span></label>
+        <details class="copyfold">
+          <summary>Biometric Data Policy — the short truth</summary>
+          <p class="sub">Your palm is read as a palmprint pattern and stored as a sealed (encrypted) palm code under this device's Biom Vault key — never as a photo, and palm-vein imaging is never claimed or faked. Matching happens on this device. Money actions ask for your palm again under a stricter rule. You can erase your data at any time from Profile → Settings → Delete my data.</p>
+        </details>
+        <details class="copyfold">
+          <summary>Privacy Policy — the short truth</summary>
+          <p class="sub">Your name, phone number, palm code, wallet and activity are kept on this device. With Scan Sync on, sealed palm codes and scan records — never a palm image — are also kept on your TSG Biom server so a registration survives a lost phone. Nothing is sold or shared with advertisers.</p>
+        </details>
+      </div>
+      <button class="btn primary" id="enrollDetailsNext" disabled>Continue to Palm Scan</button>
     </div>
 
     <div id="enroll-palm" class="card hidden">
@@ -640,13 +733,13 @@
       <p class="sub">Your palm is stored as a <b>palm code, sealed (encrypted) under this device's Biom Vault key — never a photo</b>. The code is kept on this device and in the secure TSG Biom vault, so your registration stays backed up.</p>
       <details class="copyfold">
         <summary>How the palm scan works, in full</summary>
-        <p class="sub">The camera opens when this step opens — nothing is captured until you tap <b>Scan Palm</b>. Position your open hand in the frame, anywhere in view, at a natural distance — there is nothing to line up: the app finds the hand by itself. On the tap, the app watches live, and the moment a sharp open palm is seen, a single 900&nbsp;ms capture burst runs, and the app banks the three sharpest time-spaced templates from it. Liveness is checked across the burst: a real hand drifts naturally by a tiny amount and its landmarks carry real depth variance — a photo or a screen cannot, so a single photo is never accepted. A palm pressed right against the lens cannot be read, so keep a natural distance. The palm square is cut out and aligned from the hand landmarks, and an <b>EDCC palmprint encoder</b> reads the palm's own print pattern — the templates are stored bit-packed on this device. Labelled honestly: this is <b>Palm — Palmprint</b>, the print-pattern method real palmprint systems use. Palm-vein scanning needs infrared hardware, which a normal camera does not have — we do not fake it.</p>
+        <p class="sub">The camera stays off until you tap <b>Start Camera</b> — nothing is captured until you tap <b>Register my palm</b>. Then position your open hand in the frame, anywhere in view, at a natural distance — there is nothing to line up: the app finds the hand by itself. On the Scan tap, the app watches live, and the moment a sharp open palm is seen, a single 900&nbsp;ms capture burst runs, and the app banks the three sharpest time-spaced templates from it. Liveness is checked across the burst: a real hand drifts naturally by a tiny amount and its landmarks carry real depth variance — a photo or a screen cannot, so a single photo is never accepted. A palm pressed right against the lens cannot be read, so keep a natural distance. The palm square is cut out and aligned from the hand landmarks, and an <b>EDCC palmprint encoder</b> reads the palm's own print pattern — the templates are stored bit-packed on this device. Labelled honestly: this is <b>Palm — Palmprint</b>, the print-pattern method real palmprint systems use. Palm-vein scanning needs infrared hardware, which a normal camera does not have — we do not fake it.</p>
       </details>
       <div class="camtoggle" data-cam-toggle="enrollPalm" role="group" aria-label="Palm camera choice">
         <button type="button" data-facing="user" class="on">Front camera</button>
         <button type="button" data-facing="environment">Back camera</button>
       </div>
-      <p class="camnote">Front camera = self-scan. Back camera = a cashier scans a customer across the counter. This choice applies to this step only.</p>
+      <p class="camnote">Front camera: self-scan · Back camera: cashier scans.</p>
       <div class="camtoggle flashtoggle" data-flash-toggle="enrollPalm" role="group" aria-label="Palm flash choice">
         <button type="button" data-flash="off" class="on">Flash Off</button>
         <button type="button" data-flash="on">Flash On</button>
@@ -655,6 +748,7 @@
       <div class="scanpill" id="eScanPill"><span class="scanpill-dot"></span><span id="eScanPillText">Ready</span><span class="scantimer" id="eScanTimer"></span></div>
       <div class="camwrap"><video id="palmVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+        <div class="palmguide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="palmStatus">Camera not started.</div>
         <div id="palmBurstRing" class="burstring hidden"><span>0%</span></div></div>
       <div class="scaninds">
@@ -664,7 +758,7 @@
       </div>
       <div class="row" style="margin-top:12px">
         <div><button class="btn" id="palmStart">Start Camera</button></div>
-        <div><button class="btn primary" id="palmCapture" disabled>Scan Palm</button></div>
+        <div><button class="btn primary" id="palmCapture" disabled>Register my palm</button></div>
       </div>
       <div id="palmMsg" style="margin-top:12px"></div>
       <div id="palmSelfCheck" class="hidden" style="margin-top:12px"></div>
@@ -675,7 +769,7 @@
       <div id="enrollDoneBody" class="kv"></div>
       <div id="enrollStrengthenOffer" class="hidden" style="margin-top:12px">
         <div class="diagpanel"><div class="diagtitle">Make this palm easier to recognise</div>
-          <div class="diagrow">Your palm is banked from one enrolment. Adding angles now — a minute, while it is fresh — makes everyday scans pass more reliably.</div>
+          <div class="diagrow">Adding angles now makes everyday scans pass more reliably.</div>
           <div style="margin-top:10px"><button class="btn primary" id="enrollStrengthenBtn">Strengthen your palm</button> <button class="btn" id="enrollStrengthenDismiss">Not now</button></div>
         </div>
       </div>
@@ -690,7 +784,7 @@
   <!-- TERMINAL -->
   <section class="page owner-only" id="page-terminal">
     <h1>takeBIOM — Merchant Terminal</h1>
-    <p class="sub">Find the person — the camera opens and the terminal arms. The customer positions an open palm in the frame, then tap SCAN: nothing is scanned until the tap. After each verdict, Next Customer resets and re-arms the terminal for the next person. Add an amount only when this is a payment. Palm Loyalty is LIVE; Palm Pay is Biometric Authorised — Pending Provider Settlement.</p>
+    <p class="sub">Find the person, enter the amount, tap SCAN — nothing is scanned until the tap.</p>
     <div class="card">
       <label>Find person</label>
       <input id="termSearch" placeholder="Type a name, Biom ID or phone number" style="margin-bottom:10px">
@@ -716,7 +810,7 @@
         <button type="button" data-facing="user" class="on">Front camera</button>
         <button type="button" data-facing="environment">Back camera</button>
       </div>
-      <p class="camnote">Front camera = self-scan. Back camera = a cashier scans a customer across the counter. This choice applies to the terminal.</p>
+      <p class="camnote">Front camera: self-scan · Back camera: cashier scans.</p>
       <div class="camtoggle flashtoggle" data-flash-toggle="terminal" role="group" aria-label="Terminal flash choice">
         <button type="button" data-flash="off" class="on">Flash Off</button>
         <button type="button" data-flash="on">Flash On</button>
@@ -743,7 +837,7 @@
   <!-- MERCHANT BALANCE (v67) -->
   <section class="page" id="page-balance">
     <h1>Balance</h1>
-    <p class="sub">Every Biom Pay receipt recorded on this device, with the running balance they add up to. Amounts are demo money inside this app — not real funds.</p>
+    <p class="sub">Demo money — not real funds.</p>
     <div class="statsstrip">
       <div class="sstat"><div class="num" id="balTodayTotal">BDT 0</div><div class="lbl">Received today</div></div>
       <div class="sstat"><div class="num" id="balTodayCount">0</div><div class="lbl">Payments today</div></div>
@@ -752,7 +846,7 @@
     <div class="card seccard">
       <h2>Receipts</h2>
       <div id="balList"></div>
-      <p class="sub hidden" id="balEmpty" style="margin:0">No payments received yet. When a customer pays with their palm at your scanner, the receipt appears here.</p>
+      <p class="sub hidden" id="balEmpty" style="margin:0">No payments received yet.</p>
     </div>
     <div class="card seccard">
       <div class="setlist">
@@ -765,19 +859,19 @@
   <!-- STORE MODES -->
   <section class="page owner-only" id="page-stores">
     <h1>Store Modes</h1>
-    <p class="sub">The same Biom ID and the same real scans, shaped for each kind of store. Launch opens the terminal with that store selected.</p>
+    <p class="sub">Launch opens the terminal with that store selected.</p>
     <div class="modegrid">
       <div class="card modecard"><h3>Pharmacy</h3>
-        <p>Prescription pickup identity check, age verification for restricted items, loyalty at the counter, and Biom Pay against a linked bKash / Nagad wallet.</p>
+        <p>Identity check, loyalty and Biom Pay at the counter.</p>
         <button class="btn primary" data-launch="GreenCare Pharmacy (CVS)">Launch Terminal</button></div>
       <div class="card modecard"><h3>Supermarket</h3>
-        <p>Biom Pay checkout — the customer pays with a palm scan, no card, phone or cash in hand. Wallet: bKash / Nagad.</p>
+        <p>Biom Pay checkout — pay with a palm scan.</p>
         <button class="btn primary" data-launch="FreshMart Supermarket">Launch Terminal</button></div>
       <div class="card modecard"><h3>Retail Store</h3>
-        <p>Loyalty identification at till, staff attendance clock-in by palm, and Biom Pay checkout with bKash / Nagad.</p>
+        <p>Loyalty, staff clock-in and Biom Pay at the till.</p>
         <button class="btn primary" data-launch="UrbanStyle Retail">Launch Terminal</button></div>
       <div class="card modecard"><h3>Mall</h3>
-        <p>Entry verification, VIP lounge access, parking charges and visitor flow — one Biom ID across the whole mall, with Biom Pay where a charge applies.</p>
+        <p>Entry, lounge access and parking — one Biom ID.</p>
         <button class="btn primary" data-launch="City Centre Mall">Launch Terminal</button></div>
     </div>
   </section>
@@ -807,19 +901,36 @@
     <p class="sub" id="topSub">Take a few more photos of this palm — different angles, different light. It makes the palm easier to recognise later, so scans work first time. Nothing else changes: same Biom ID, same wallet, same balance, same loyalty points.</p>
     <div class="card">
       <div id="topWho" class="kv"></div>
+      <div id="coverageCard" style="margin-top:14px">
+        <div class="covhead"><h2 style="margin:0">Palm Capture Coverage</h2><span class="covcount" id="covCount">0 of 4</span></div>
+        <div class="progress" style="margin:10px 0 14px"><i id="covBar"></i></div>
+        <div class="covtiles">
+          <button type="button" class="covtile" data-cov-step="straight"><span class="covtile-name">Straight</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+          <button type="button" class="covtile" data-cov-step="tilt-left"><span class="covtile-name">Tilt left</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+          <button type="button" class="covtile" data-cov-step="tilt-right"><span class="covtile-name">Tilt right</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+          <button type="button" class="covtile" data-cov-step="guided"><span class="covtile-name">Guided view</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+        </div>
+        <p class="sub" style="margin:12px 0 0">Coverage counts the guided views banked for this palm — a capture count, not a security score.</p>
+      </div>
+      <div id="guidedBar" class="guidedbar hidden">
+        <div class="guidedbar-top"><span id="guidedStepLabel">Step 1 of 4</span><span class="guideddots" id="guidedDots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></span><button type="button" class="btn small" id="guidedClose">Close</button></div>
+        <div class="guidedview" id="guidedViewName">Straight</div>
+        <p class="guidedinstr" id="guidedInstr">Hold your palm straight, facing the camera, fingers together and flat.</p>
+      </div>
       <div class="camtoggle" data-cam-toggle="topup" role="group" aria-label="Add-angles camera choice">
         <button type="button" data-facing="user" class="on">Front camera</button>
         <button type="button" data-facing="environment">Back camera</button>
       </div>
-      <p class="camnote">Front camera = self-scan. Back camera = a cashier scans the customer across the counter. This choice applies to this capture only.</p>
+      <p class="camnote">Front camera: self-scan · Back camera: cashier scans.</p>
       <div class="camtoggle flashtoggle" data-flash-toggle="topup" role="group" aria-label="Add-angles flash choice">
         <button type="button" data-flash="off" class="on">Flash Off</button>
         <button type="button" data-flash="on">Flash On</button>
       </div>
       <p class="camnote flashnote" data-flash-note="topup"></p>
       <div class="scanpill" id="uScanPill"><span class="scanpill-dot"></span><span id="uScanPillText">Ready</span><span class="scantimer" id="uScanTimer"></span></div>
-      <div class="camwrap"><video id="topVideo" autoplay playsinline muted></video>
+      <div class="camwrap" id="topCamwrap"><video id="topVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+        <div class="palmguide" id="topPalmGuide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="topStatus">Camera not started.</div></div>
       <div class="scaninds">
         <div class="scanind" id="uIndHand"><span class="dot"></span><span class="indtxt">Hand detected</span></div>
@@ -847,7 +958,7 @@
   <!-- LOGS -->
   <section class="page owner-only" id="page-logs">
     <h1>Transactions / Logs</h1>
-    <p class="sub">Every verification attempt and every Biom Pay authorization recorded on this device, with its real measured distance or score.</p>
+    <p class="sub">Every verification attempt on this device, latest first.</p>
     <div class="card" style="margin-bottom:14px"><h2>Daily cashier sheet — today</h2><div id="dailySheet" class="kv">No transactions yet today.</div></div>
     <div class="card" style="margin-bottom:14px"><h2>Field Test Mode — 20 people / 200 scans gate</h2>
       <label class="check"><input type="checkbox" id="fieldModeToggle"> Field Test Mode — record every palm scan for the real-hand validation</label>
@@ -868,7 +979,7 @@
   <!-- PARTNER -->
   <section class="page owner-only" id="page-partner">
     <h1>Partner Integration</h1>
-    <p class="sub">Biom Pay authorizes a payment biometrically on this terminal. The bKash rail is connected in SANDBOX test mode through the TSG Biom API (app v71): a palm-authorised wallet payment can be initiated into bKash's sandbox, where the customer completes the ceremony on bKash's own page — no real money moves in the sandbox. Production money moves only through the official bKash / Nagad merchant APIs, after TwoSide Group signs the collaboration and merchant credentials are configured on the API server. Until then, non-sandbox transactions are recorded truthfully as biometric-authorized, pending partner settlement — TSG Biom never invents a bKash / Nagad transaction ID.</p>
+    <p class="sub">The bKash rail is connected in SANDBOX test mode — no real money moves. Production moves only through the official bKash / Nagad merchant APIs, after partnership and merchant credentials. Until then, payments are recorded as biometric-authorised, pending partner settlement — TSG Biom never invents a transaction ID.</p>
     <div class="grid">
       <div class="card"><h2>bKash — Tokenized Checkout API</h2>
         <p><span class="badge warn">Sandbox connected — TEST MODE · Production not connected — partnership + merchant credentials required</span></p>
@@ -879,15 +990,11 @@
         <p class="sub" style="margin:0">Merchant number is added after partnership approval. Merchant keys are entered in the connected version.</p>
       </div>
     </div>
-    <div class="card" style="margin-top:14px"><h2>Install TSG Biom as an app</h2>
-      <p class="sub" style="margin:0 0 10px">Android Chrome: tap <b>Install App</b> above, or open the browser menu and choose <b>Add to Home screen / Install app</b>. iPhone Safari: tap <b>Share</b>, then <b>Add to Home Screen</b>. The app then opens full-screen from its own home-screen icon, like a normal store app.</p>
-    </div>
   </section>
 </main>
 
 <footer class="footer">
-  TSG Biom — TwoSide Group (TS Technologies / TS Intelligence). Real scanning only: no simulated results.<br>
-  Camera access needs a secure (HTTPS) page and your permission. Palm codes are sealed (encrypted) on this device; with Scan Sync on, the sealed codes — never a palm image — are also kept on your TSG Biom server, so a registration survives a lost phone.
+  TSG Biom · TwoSide Group — real scanning only. Palm codes are sealed on this device — never a palm image.
 </footer>
 
 <div id="sheetBackdrop" class="sheet-backdrop" aria-hidden="true"></div>

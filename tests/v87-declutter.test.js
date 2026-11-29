@@ -6,6 +6,13 @@
    handler reference dangles, (c) the frozen strings are intact,
    (d) no duplicate ids, (e) the v88 migration is PURE ADOPTION
    (a v86 store opens byte-identical under v88). */
+/* REWORK RE-PIN (Chairman's order, 2026-11-29 12:04 — "remove
+   the Install button, I don't need it"): the header installBtn
+   was the surviving install route when this suite was written;
+   the Chairman has since ordered it removed entirely, so the
+   pin below flips at the same strength — the route must now be
+   ABSENT from the HTML and from app.js, with no dangling
+   reference. The installBtn2 pins are unchanged. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -39,8 +46,8 @@ check('Partner page: the v71 honesty sentence survives as TEXT (it was informati
   htmlSrc.indexOf('Held on the API server only — never entered in the app') !== -1);
 check('installBtn2 (duplicate of header installBtn route) removed from HTML', htmlSrc.indexOf('installBtn2') === -1);
 check('installBtn2 listener removed from app.js — no dangling reference', appSrc.indexOf('installBtn2') === -1);
-check('header installBtn (the surviving route) still present and wired',
-  htmlSrc.indexOf('id="installBtn"') !== -1 && appSrc.indexOf("$('installBtn').addEventListener('click', install);") !== -1);
+check('header installBtn route REMOVED (Chairman\u2019s order, 2026-11-29 12:04 \u2014 REWORK RE-PIN: no install button in the header, no listener, no dangling reference)',
+  htmlSrc.indexOf('id="installBtn"') === -1 && appSrc.indexOf('installBtn') === -1);
 check('More page: verbatim-duplicate "The full explanation" fold removed', htmlSrc.indexOf('The full explanation') === -1);
 check('More page: the visible scanning explanation (the surviving copy) remains',
   htmlSrc.indexOf('How the real scanning works') !== -1 && htmlSrc.indexOf('Nothing is simulated.') !== -1);
