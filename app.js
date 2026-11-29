@@ -8084,6 +8084,15 @@
       run: function () {
         return DB.all('people').then(function (people) {
           var fresh = people.find(function (p) { return p.id === personId; }) || person;
+          /* v97 (Chairman's scan-fix order, 2026-11-29): never
+             stream against a bank the matcher cannot read. The
+             scan would grind to its cap behind the anti-spoof
+             and liveness exits and could end on a "spoofing" or
+             "fake" verdict that says nothing about the real
+             problem. State the real reason plainly instead —
+             the same words the engine itself uses — and stop.
+             No gate, bar or threshold is touched. */
+          if (!personHasMethod(fresh)) { walletScanFailed({ fail: B.palmprintProfileFailReason(fresh.palmProfile) }); return; }
           return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, people, null, function () {}, walletControl).then(function (out) {
             var auth = authFromVerify(out, fresh.id);
             if (!auth.verified) { walletScanFailed(out); return; }
@@ -8754,7 +8763,9 @@
             : 'Tap, then scan your palm to enter' + (hand ? ' · ' + (hand === 'left' ? 'Left' : 'Right') + ' palm registered' : '');
           return '<button class="profilecard" data-open-wallet="' + esc(p.id) + '" data-blocked="' + (blocked ? '1' : '') + '"><span class="pc-name">' + esc(p.name) + '</span><span class="pc-id">' + esc(p.id) + '</span><span class="pc-sub">' + esc(sub) + '</span></button>';
         }).join('')
-      : '<p class="sub" style="margin:0">No palm is registered on this device yet. Register your palm first.</p>';
+      : '<p class="sub" style="margin:0">' + (people.some(function (p) { return B.palmprintProfileFormat(p.palmProfile) === 'legacy'; })
+        ? 'Palm re-scan needed: your palm was enrolled in the previous template format, which this scanner cannot read. Re-scan it from the owner Registry (Re-scan Palm) — or reset this device in Settings and register again.'
+        : 'No palm is registered on this device yet. Register your palm first.') + '</p>';
     document.querySelectorAll('[data-open-wallet]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (b.dataset.blocked === '1') { openWalletDirect(b.dataset.openWallet); return; }
@@ -10958,7 +10969,79 @@
       });
     });
   }
+  /* v97 (Chairman's order, 2026-11-29): Reset this device — the
+     LOCAL-only fresh start, reachable with no wallet open. The
+     two existing erases cannot serve a locked-out user: Delete
+     my data (v69) needs an open wallet session, Delete All Data
+     is owner-only, and both tombstone banks on the server. This
+     reset sends NOTHING to the server — no tombstones, no scan
+     records, no profile writes. It clears this device's stores
+     and sync prefs and reloads into the first-run flow. Server
+     copies — including any block and its reason — are untouched,
+     and the pull re-learns server truth (blocked state
+     included) on the next boot, so a reset can never launder a
+     block: identity is keyed on the server by Biom ID, and a
+     fresh registration from a blocked IP is refused there
+     (v79). The vault key survives, exactly as in the v61 wipe:
+     it is not biometric data, and a saved recovery sheet stays
+     valid. */
+  function wireResetDevice() {
+    var btn = $('resetDeviceBtn');
+    if (!btn) return;
+    var panel = $('resetConfirm'), input = $('resetConfirmInput'),
+      confirmBtn = $('resetConfirmBtn'), cancelBtn = $('resetCancelBtn'), msg = $('resetMsg');
+    function closePanel() {
+      panel.classList.add('hidden');
+      btn.disabled = false;
+      input.value = '';
+      confirmBtn.disabled = true;
+    }
+    btn.addEventListener('click', function () {
+      msg.innerHTML = '';
+      loadSnapshot().then(function (snap) {
+        var removed = B.wipeBiomData(snap).removed;
+        $('resetCounts').textContent = 'Currently stored on this device: ' +
+          removed.people + (removed.people === 1 ? ' registered person' : ' registered people') +
+          ', ' + removed.transactions + (removed.transactions === 1 ? ' transaction' : ' transactions') +
+          ' and ' + removed.logs + (removed.logs === 1 ? ' log entry' : ' log entries') + '.';
+        panel.classList.remove('hidden');
+        btn.disabled = true;
+        input.value = '';
+        confirmBtn.disabled = true;
+        input.focus();
+      });
+    });
+    input.addEventListener('input', function () {
+      confirmBtn.disabled = input.value.trim() !== 'DELETE';
+    });
+    cancelBtn.addEventListener('click', closePanel);
+    confirmBtn.addEventListener('click', function () {
+      if (input.value.trim() !== 'DELETE') return;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      DB.clearAll().then(function () {
+        /* The local half of the v46 wipe only: the same sync
+           prefs list, the engine reset, the version stamps —
+           and none of its server half (no tombstones are
+           queued, nothing is flushed). */
+        ['biomSyncEndpoint', 'biomSyncDeviceKey', 'biomSyncLabel', 'biomSyncOn', 'biomSyncDeviceId', 'biomSyncDeviceSecret', 'biomSyncSeq'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+        try { Sync.reset(); } catch (e) {}
+        try { localStorage.setItem(DV_KEY, APP_DATA_VERSION); } catch (e) {}
+        try { localStorage.setItem(DBV_KEY, APP_DATA_VERSION); } catch (e) {}
+        closePanel();
+        cancelBtn.disabled = false;
+        msg.innerHTML = '<div class="success">This device has been reset — it now holds no accounts. Reloading…</div>';
+        toast('Device reset. The app is empty.');
+        setTimeout(function () { location.reload(); }, 1500);
+      }).catch(function () {
+        msg.innerHTML = '<div class="error">Reset failed — nothing was cleared. Your data is unchanged; please try again.</div>';
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+      });
+    });
+  }
   wireWipeData();
+  wireResetDevice();
   wireSyncSettings();
   /* v88 (Phase 4): reconnect + return triggers — regaining
      connectivity or coming back to the app flushes the outbox

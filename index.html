@@ -431,6 +431,21 @@
       </div>
       <div class="versionline">TSG Biom · App v95 · TwoSide Group</div>
     </div>
+    <div class="card seccard" id="deviceResetCard" style="margin-top:16px">
+      <h2>Reset this device</h2>
+      <p class="sub" style="margin:0 0 10px">Clears everything stored on this device — accounts, palm codes, wallets and the scan queue — and returns the app to the start. This device only: nothing is sent to the server, and server copies are not deleted.</p>
+      <button class="btn danger" id="resetDeviceBtn">Reset this device</button>
+      <div id="resetConfirm" class="hidden" style="margin-top:12px">
+        <div class="error"><b>This clears this device only.</b><br><span id="resetCounts"></span><br>It cannot be undone. Your server copies stay as they are.</div>
+        <label for="resetConfirmInput" style="margin-top:12px">Type DELETE to confirm</label>
+        <input id="resetConfirmInput" placeholder="DELETE" autocomplete="off" autocapitalize="characters">
+        <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
+          <div><button class="btn danger solid" id="resetConfirmBtn" disabled>Reset this device</button></div>
+          <div><button class="btn" id="resetCancelBtn">Cancel</button></div>
+        </div>
+      </div>
+      <div id="resetMsg" style="margin-top:10px"></div>
+    </div>
   </section>
 
   <!-- MY ACCOUNT (v52) -->
