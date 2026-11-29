@@ -411,9 +411,10 @@ async function e2eTest() {
      the pin exists for is unchanged and still checked here:
      the key is read from prefs and sent ONLY as the
      x-device-key header — never in a body, never in a log. */
-  check('WIRING the device key is read from prefs and sent ONLY as the x-device-key header',
+  check('WIRING the device key is read from prefs and sent ONLY as the x-device-key header (v100 re-pin, Chairman\'s interim ruling 2026-11-30 01:25: the pending-delete record snapshots the credential — deviceKey included — so an offline reset\'s server purge can still sign; the key is still sent ONLY as the x-device-key header, in the engine and in the purge sender alike — budget 12 → 17 for the snapshot\'s five mentions)',
     appSrc.indexOf("'x-device-key': p.deviceKey") !== -1 &&
-    (appSrc.match(/deviceKey/g) || []).length <= 12,
+    appSrc.indexOf("headers['x-device-key'] = item.deviceKey") !== -1 &&
+    (appSrc.match(/deviceKey/g) || []).length <= 17,
     'deviceKey mentions=' + (appSrc.match(/deviceKey/g) || []).length);
   /* v60 PIN CHANGE (named openly): 'wallet-open' leaves the
      app-callsite list — wallet entry is no longer a scan (the

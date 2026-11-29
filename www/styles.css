@@ -401,9 +401,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .profilecard:hover{border-color:var(--blue)}
 .profilecard::after{content:"›";position:absolute;right:16px;top:50%;transform:translateY(-50%);
   font-size:26px;font-weight:700;color:var(--accent2)}
-.profilecard .pc-name{font-weight:800;font-size:16px}
-.profilecard .pc-id{font-size:13px;color:var(--blue-dark);font-variant-numeric:tabular-nums;margin-top:2px}
-.profilecard .pc-sub{font-size:13px;color:var(--muted);margin-top:2px}
+.profilecard .pc-name{display:block;font-weight:800;font-size:16px}
+.profilecard .pc-id{display:block;font-size:13px;color:var(--blue-dark);font-variant-numeric:tabular-nums;margin-top:2px}
+.profilecard .pc-sub{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 
 /* ---- Scan surfaces: SOLID, always ---------------------------
    The camera stage is a solid dark surface — no glass, no
@@ -587,13 +587,18 @@ svg.palmicon{stroke:var(--blue-dark)}
    One column, one connected step rail (dots + progress), the
    form card, then the palm step with its solid camera stage. */
 .regtag{font-size:16.5px;color:var(--blue-dark);font-weight:600;margin:0 0 8px}
-.enrolldots{display:flex;gap:8px;margin-top:12px;width:max-content;position:relative}
-.enrolldots::before{content:"";position:absolute;left:15px;right:15px;top:50%;height:2px;background:rgba(43,127,196,.18)}
-.enrolldot{position:relative;z-index:1;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--line);
-  display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:var(--muted);
-  background:rgba(255,255,255,.6)}
-.enrolldot.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
-.enrolldot.done{background:#e2f6ec;border-color:var(--ok);color:var(--ok)}
+/* v100 (Chairman's layout ruling, 2026-11-30 01:36): the
+   enrolment step header is the reference UI's labelled
+   segments — a 4px bar + "N · label" per step, in our liquid-
+   glass tokens. Replaces the v67 numbered dots + progress bar. */
+.enrollsteps{display:flex;gap:6px;margin:12px 0 16px}
+.estep{flex:1;min-width:0}
+.estep i{display:block;height:4px;border-radius:2px;background:rgba(43,127,196,.18);margin-bottom:6px}
+.estep span{display:block;font-size:11.5px;font-weight:700;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.estep.on i{background:var(--blue)}
+.estep.on span{color:var(--blue-dark)}
+.estep.done i{background:var(--ok)}
+.estep.done span{color:var(--ok)}
 .enroll-split{display:block}
 .enroll-side{display:none}
 #enrollDetailsNext{margin-top:16px}
@@ -749,9 +754,13 @@ body.mode-customer.role-merchant #page-terminal .check{color:var(--text)}
   #page-wallet>h1,#page-wallet>.sub{display:none}
   #walletLocked{background:transparent;border:none;box-shadow:none;padding:6px 0;
     -webkit-backdrop-filter:none;backdrop-filter:none}
-  /* Profile keeps its own pinned sub-header under the brand bar */
-  .acctbar{position:sticky;top:63px;z-index:30;padding:8px 0;
-    background:linear-gradient(180deg,rgba(226,241,254,.85),rgba(226,241,254,0))}
+  /* v100 (Chairman's clutter order, 2026-11-30 01:21 + layout
+     ruling 01:36): the Profile sub-header is NOT pinned any
+     more — the old sticky bar faded to transparent, so scrolled
+     body text showed through it and collided with the page
+     title. One clean header per view: the bar scrolls with the
+     page and body text always starts below it. */
+  .acctbar{padding:8px 0}
   #walletAdd,#walletPay,#walletScanCard{border-radius:24px}
 }
 @media (max-width:420px){
@@ -958,6 +967,14 @@ body:not(.mode-owner) .nav button.active::after{content:"";position:absolute;bot
   .choicetile{padding:22px 8px 18px}
   .greettitle{font-size:32px}
 }
+/* v100 (Chairman's clutter order, 2026-11-30 01:21): when a
+   result banner (or the blocked card) is showing on wallet
+   home, the quick-actions card stacks BELOW it in normal
+   flow — the designed overlap onto the balance card applies
+   only when no banner is present, so banner text is never
+   covered mid-sentence again. */
+body.mode-customer #walletHome:has(> #wHomeMsg:not(:empty)) > .qa-grid,
+body.mode-customer #walletHome:has(> #wHomeBlocked:not(.hidden)) > .qa-grid{margin-top:12px}
 
 
 

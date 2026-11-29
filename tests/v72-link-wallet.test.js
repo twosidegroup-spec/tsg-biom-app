@@ -30,6 +30,10 @@
    The Pay flow itself, BkashRail, limits, balances, statement,
    points and palmProfile are untouched — after linking, the
    existing v71 code paths engage with zero changes to them.
+   (v100, Chairman's order 2026-11-30 01:20: the Pay flow's
+   linked-wallet GATE was later removed entirely — linking now
+   only routes the bKash sandbox rail. The PAY-GATE checks
+   below are re-pinned to that order.)
 
    Vault-record scope (v72 review, Seat 2): Sync.noteProfile
    notes the mutation through the same call enrolment uses, but
@@ -157,19 +161,21 @@ check('LINK an 880-prefixed number folds to the 01 form, exactly like enrolment'
 check('LINK the row value mask is the enrolment mask format (slice(0,5) + -*** + slice(8))',
   B.maskWalletNumber(reloaded.walletNumber) === '01770-***456');
 
-/* (b) after linking, the Pay gate predicate reads linked */
-check('PAY-GATE before linking the gate refuses; after linking the same profile passes the !walletProvider refusal',
+/* (b) linking still sets the provider field the rail predicates
+   read (v100: the field no longer gates the payment itself —
+   Chairman's order 2026-11-30 01:20) */
+check('PAY-GATE an unlinked profile has no provider set; after linking the same profile carries the provider the v71 rail predicates read',
   (function () {
     const unlinked = person('TSG-BIO-3009', 'Unlinked Person');
     return !unlinked.walletProvider === true && !reloaded.walletProvider === false;
   })());
 check('PAY-GATE the linked bKash profile satisfies the v71 rail predicates (provider === bKash at the rail line and the sandbox branch)',
   reloaded.walletProvider === 'bKash');
-check('PAY-GATE app.js still reads the gate from the fresh profile at the Pay site (the refusal and the sandbox branch are the v71 code, unchanged)',
+check('PAY-GATE REMOVED (v100 re-pin, Chairman\'s order 2026-11-30 01:20 — "remove the wallet-link thing from Biom Pay"): the wallet Biom Pay flow carries NO linked-wallet gate and NO "wallet not linked" refusal; the palm authorisation alone authorises, and the v71 rail predicates stand unchanged (a linked bKash wallet only routes the sandbox rail)',
   (function () {
     const seg = sliceBetween(appSrc, "$('wPayScan').addEventListener('click'", '/* ---------------- v71 bKash sandbox payment flow');
-    return seg.indexOf('if (!fresh.walletProvider) {') !== -1 &&
-      seg.indexOf('your profile has no linked bKash / Nagad wallet') !== -1 &&
+    return seg.indexOf('if (!fresh.walletProvider) {') === -1 &&
+      seg.indexOf('your profile has no linked bKash / Nagad wallet') === -1 &&
       seg.indexOf("fresh.walletProvider === 'bKash' && probedMode === 'sandbox'") !== -1 &&
       seg.indexOf("me.walletProvider === 'bKash' && BkashRail.hasTransport()") !== -1;
   })());

@@ -224,8 +224,8 @@ check('RELOCATED the recovery launch notice names its true origin (My Account �
   appSrc.indexOf('You came here from My Account → Palm Identity (Re-register this palm).') !== -1 &&
   appSrc.indexOf('You came here from a failed wallet-open scan') === -1);
 const failedSrc = sliceBetween(appSrc, 'function walletScanFailed(out)', "$('wScanStart').addEventListener");
-check('RELOCATED a failed scan shows the diagnosis panel only — no recovery UI hangs off it',
-  failedSrc.indexOf('scanDiagHTML(out && out.diag)') !== -1 && failedSrc.indexOf('diagHtml +=') === -1 &&
+check('RELOCATED a failed scan shows the verdict + guidance only — no recovery UI hangs off it, and no numeric diagnosis panel (v100 re-pin, Chairman\'s clutter order 2026-11-30 01:21)',
+  failedSrc.indexOf('scanDiagHTML(out && out.diag)') === -1 && failedSrc.indexOf('diagHtml +=') === -1 &&
   appSrc.indexOf('renderWalletRecovery') === -1 && (appSrc.match(/recoverable: true/g) || []).length === 0);
 const topupSrc = sliceBetween(appSrc, 'function runTopupCapture()', '/* ---------------- v53 owner re-registration');
 check('GUARDS the banking guard still judges every top-up capture',

@@ -148,9 +148,10 @@ check('BIND home linked wallets render the real linked accounts + the masked Bio
 check('BIND home activity renders the real ledger with correct signs (add/received +, send −; v66 named pin change: amounts carry the .num tabular style)',
   appSrc.indexOf('w.statement.slice().reverse()') !== -1 &&
   appSrc.indexOf('<div class="amt in num">+ ') !== -1 && appSrc.indexOf('<div class="amt out num">− ') !== -1);
-check('BIND empty states are honest lines, not invented rows (v96 re-pin: the design\u2019s wordings, Chairman\u2019s order 2026-11-29)',
+check('BIND empty states are honest lines, not invented rows (v96 re-pin: the design\u2019s wordings, Chairman\u2019s order 2026-11-29; v100 re-pin: the Add Money no-account notice is GONE with the funding-account link gate, Chairman\u2019s order 2026-11-30 04:49 — an unlinked wallet now adds against demo funding, named honestly on the sheet)',
   appSrc.indexOf('No transactions yet.') !== -1 &&
-  htmlSrc.indexOf('No funding account is linked to this wallet yet') !== -1 &&
+  htmlSrc.indexOf('No funding account is linked to this wallet yet') === -1 && htmlSrc.indexOf('id="wAddNoAccount"') === -1 &&
+  appSrc.indexOf('TSG Biom demo funding (no funding account linked)') !== -1 &&
   appSrc.indexOf('No bKash wallet linked') !== -1 && appSrc.indexOf('No Nagad wallet linked') !== -1 &&
   htmlSrc.indexOf('No notifications yet') !== -1);
 check('BIND the balance eye hides the rendered figure only (store untouched)',
@@ -189,6 +190,11 @@ check('MONEY Add authorisation button reads Scan Palm to Add; Pay reads Scan My 
   appSrc.indexOf('>Scan Palm to Send</button>') === -1);
 check('MONEY the Send recipient card is REMOVED with the Send flow (v90, Chairman 2026-11-28)',
   appSrc.indexOf('sendDraft.receiverName') === -1 && appSrc.indexOf('sendDraft.receiverId') === -1);
+check('MONEY Add Money has NO funding-account link gate (v100, Chairman\u2019s order 2026-11-30 04:49 — the add proceeds linked or unlinked; an unlinked wallet settles against the built-in demo funding account, stripped before the record is stored)',
+  appSrc.indexOf('Link a funding account first') === -1 && appSrc.indexOf('wAddNoAccount') === -1 &&
+  appSrc.indexOf('wAddGoLink') === -1 && htmlSrc.indexOf('id="wAddNoAccount"') === -1 &&
+  appSrc.indexOf('var DEMO_FUNDING_ACCOUNT') !== -1 && appSrc.indexOf('function addMoneyPerson(') !== -1 &&
+  appSrc.indexOf('a.id !== DEMO_FUNDING_ACCOUNT.id') !== -1);
 
 /* ---------------- no behaviour drift -------------------------- */
 /* v63 PIN CHANGE (named openly): a fourth strict site — the

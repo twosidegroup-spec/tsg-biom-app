@@ -1023,6 +1023,9 @@
     var versionsPromise = null;
     var bootstrapping = null;
     var tombstonedIds = {};  // v62: biomIds this engine knows are tombstoned server-side
+    var tombstonesPromise = null; // v100: the persisted load of tombstonedIds (Part 6a)
+    var tombstonesLoaded = false;
+    var reemit409 = {};      // v100: biomIds whose bank was already re-emitted once after a 409 adoption (Part 6a)
     /* v79: biomId -> true for accounts this device knows are
        blocked — OTHER people's, learned from pull summary rows
        and from blocked flush refusals, persisted through the
@@ -1308,6 +1311,36 @@
       if (!deps.saveVersions || !versions) return;
       try { deps.saveVersions(JSON.parse(JSON.stringify(versions))); } catch (e) {}
     }
+    /* v100 (Part 6a, API diagnosis 2026-11-30 01:40): the
+       tombstone knowledge is PERSISTED beside the versions map.
+       Before v100 it lived only in this closure's memory: a
+       reset wiped it, a restart forgot it, and it was
+       re-learned only by a pull or a deleted-409 — while the
+       boot path flushes BEFORE it pulls. Post-reset profile
+       pushes therefore arrived WITHOUT reenrol:true, the
+       revival combination never reached the server, and the
+       banks stayed tombstoned (Sharmin Akther's enrolment
+       never landed; the Chairman's TSG-BIO-2841 was never
+       revived). The persisted map makes the knowledge survive
+       exactly like the versions do. */
+    function ensureTombstones() {
+      if (!deps.loadTombstones) return Promise.resolve(null);
+      if (tombstonesLoaded) return Promise.resolve(tombstonedIds);
+      if (!tombstonesPromise) {
+        tombstonesPromise = Promise.resolve().then(function () { return deps.loadTombstones(); })
+          .then(function (m) {
+            if (m && typeof m === 'object') Object.keys(m).forEach(function (k) { if (m[k]) tombstonedIds[k] = true; });
+            tombstonesLoaded = true;
+            return tombstonedIds;
+          })
+          .catch(function () { tombstonesLoaded = true; return tombstonedIds; });
+      }
+      return tombstonesPromise;
+    }
+    function persistTombstones() {
+      if (!deps.saveTombstones) return;
+      try { deps.saveTombstones(JSON.parse(JSON.stringify(tombstonedIds))); } catch (e) {}
+    }
     function readJsonSafe(res) {
       if (!res || typeof res.json !== 'function') return Promise.resolve(null);
       return res.json().catch(function () { return null; });
@@ -1396,7 +1429,7 @@
     function flush() {
       if (flushing || keyRejected || revoked || bankOwnedElsewhere || seqDesync || !active()) return Promise.resolve(state());
       flushing = true;
-      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
+      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
@@ -1466,8 +1499,9 @@
               var ack = await readJsonSafe(res);
               versions[item.record.biomId] = ack && typeof ack.version === 'number' ? ack.version : (bodyObj.baseVersion || 0) + 1;
               if (item.type === 'tombstone') tombstonedIds[item.record.biomId] = true;
-              if (item.type === 'profile') delete tombstonedIds[item.record.biomId];
+              if (item.type === 'profile') { delete tombstonedIds[item.record.biomId]; delete reemit409[item.record.biomId]; }
               persistVersions();
+              persistTombstones(); // v100 (Part 6a): the knowledge is persisted, not just remembered
             }
             /* v78: a profile write for the blocked ID just went
                through — the block was lifted server-side (an
@@ -1482,18 +1516,34 @@
           if (res && res.status === 409 && isProfile) {
             /* CAS conflict (or a tombstone state): this device's
                item is stale. Drop it, adopt the server's version,
-               and surface the divergence — the bank is re-emitted
-               by the next local change, now based on the truth. */
+               and surface the divergence.
+               v100 (Part 6a, API diagnosis 2026-11-30 01:40):
+               the pre-v100 text promised the bank "is re-emitted
+               by the next local change" — for a static bank that
+               change never comes, so an adopted bank simply
+               never landed (Sharmin Akther's enrolment). Now
+               the CURRENT local bank is re-emitted ONCE, right
+               here, on the adopted version — and when the 409
+               body says the bank is tombstoned, the persisted
+               tombstone knowledge makes the re-emission carry
+               reenrol:true, the revival combination. The
+               once-guard clears on the next successful profile
+               push for the ID (the 2xx branch above). */
             commitSeq(auth.seq);
             dropItem(item);
             if (errBody && typeof errBody.currentVersion === 'number' && versions) {
               versions[item.record.biomId] = errBody.currentVersion;
               persistVersions();
             }
-            if (errBody && errBody.deleted) tombstonedIds[item.record.biomId] = true;
+            if (errBody && errBody.deleted) { tombstonedIds[item.record.biomId] = true; persistTombstones(); }
             lastError = 'Bank changed on another device — re-checking before update';
             if (deps.onProfileConflict) { try { deps.onProfileConflict(item.record.biomId, errBody); } catch (e) {} }
             await persist();
+            if (item.type === 'profile' && deps.loadPerson && !reemit409[item.record.biomId]) {
+              reemit409[item.record.biomId] = true;
+              var reemitId = item.record.biomId;
+              deps.loadPerson(reemitId).then(function (person) { if (person) noteProfile(person); }).catch(function () {});
+            }
             continue;
           }
           if (item.type === 'research' && res && (res.status === 400 || res.status === 409 || res.status === 413)) {
@@ -1560,6 +1610,17 @@
                revoked words. The flush still halts here with
                the item queued, exactly as on a revocation;
                only the latch and the wording differ. */
+            /* v100 (Part 6b, API diagnosis 2026-11-30 01:40):
+               the server persists this device's sequence on
+               EVERY signature-valid request, whatever the
+               outcome — so the sequence is committed here too.
+               Before v100 a plain 403 left the local counter
+               one behind the server's, guaranteeing a
+               SEQ_DESYNC on the next write and a fresh device
+               re-registration (11 "Chairman phone" credentials
+               in one evening). The blocked-403 branch above
+               already committed; this branch now matches. */
+            commitSeq(auth.seq);
             if (isOwnershipRefusal(errBody)) { bankOwnedElsewhere = true; lastError = 'bank belongs to another device'; }
             else { revoked = true; lastError = 'device revoked'; }
             break;
@@ -1647,7 +1708,7 @@
        when the wiring provides applyTombstone. */
     function pull() {
       if (!active() || !deps.applyTombstone) return Promise.resolve(state());
-      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
+      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
@@ -1742,10 +1803,12 @@
           }
           if (row.deleted && row.version > knownVersion(row.biomId)) {
             tombstonedIds[row.biomId] = true;
+            persistTombstones(); // v100 (Part 6a): learned tombstones persist at once
             try { await deps.applyTombstone(row.biomId); } catch (e) {}
             if (versions) { versions[row.biomId] = row.version; persistVersions(); }
           } else if (row.deleted) {
             tombstonedIds[row.biomId] = true;
+            persistTombstones(); // v100 (Part 6a)
           }
         }
         if (blockedIdsChanged) persistBlockedIds();
@@ -1933,6 +1996,10 @@
       versions = null;
       versionsPromise = null;
       tombstonedIds = {};
+      tombstonesPromise = null;
+      tombstonesLoaded = false;
+      reemit409 = {};
+      persistTombstones(); // v100 (Part 6a): the persisted map is emptied with the engine
       lastSyncTs = 0;
       lastError = '';
       retryAttempt = 0;
@@ -2193,6 +2260,12 @@
     /* v62: the bank versions this device last saw acknowledged
        by the server, one meta row beside the outbox. */
     loadVersions: function () { return DB.getMeta('syncVersions', {}); },
+    /* v100 (Part 6a): the tombstone knowledge persists in its
+       own meta row beside the versions, and the 409 re-emit
+       reads the current local bank by ID. */
+    loadTombstones: function () { return DB.getMeta('syncTombstonedIds', {}); },
+    saveTombstones: function (m) { return DB.setMeta('syncTombstonedIds', m); },
+    loadPerson: function (biomId) { return DB.get('people', biomId); },
     saveVersions: function (v) { return DB.setMeta('syncVersions', v); },
     /* v79: the terminal blocked set — Biom IDs this device
        knows are blocked (learned from pulls and blocked flush
@@ -2258,6 +2331,172 @@
       : /Windows/i.test(ua) ? 'windows' : /Mac/i.test(ua) ? 'mac' : 'other';
     return os + '-' + cls;
   }
+  /* ---------------- v100: pending server deletes ----------------
+     Chairman's interim ruling, 2026-11-30 01:25 ("after a reset,
+     that ID's all details should be gone from the dashboard too
+     — do it like that, for the time being"). This OVERRIDES the
+     2026-11-29 local-only Reset spec: a reset (and a Delete my
+     data whose tombstone is still unconfirmed) must remove the
+     ID from the server as well — fully, with no residue, so the
+     ID is fresh and reusable.
+
+     SERVER CONTRACT (the real one — API round, head 6bd7df60,
+     live): POST {endpoint}/api/profiles/purge with body
+     {biomId, baseVersion} (baseVersion required on the device
+     route when a profile exists; ignored when none exists),
+     device auth = the same signed HMAC headers as
+     POST /api/profiles with the signature path string
+     '/api/profiles/purge'; the credential must own the
+     profile or hold canWriteAll. Answers: 200 {ok, biomId,
+     existed, removed:{profile, scans, paymentBindings}} — a
+     re-purge is an idempotent 200 existed:false, so retries
+     are safe; 400 invalid/missing baseVersion; 403
+     {error:'account blocked', blocked:true} on a blocked
+     profile via the device route; 403 'bank belongs to
+     another device'; 409 {error:'version conflict',
+     currentVersion}; 401; 429. The IP-block registry and the
+     admin/audit log are not the ID's details and stay (his
+     ruling).
+
+     The record below is the offline guarantee: when a purge
+     cannot be confirmed at wipe time, a MINIMAL record — per
+     Biom ID, its last known baseVersion + the endpoint + the
+     device credential needed to sign + the signing sequence,
+     nothing else — is kept under its own localStorage key,
+     which the reset wipe does NOT remove, and fires
+     automatically on boot / reconnect / foreground until a
+     200 lands. The user is never asked to do anything about
+     it (the fully-automatic sync order, 2026-11-30 00:24).
+     Safety rules: a background (non-converge) 409 RETIRES the
+     item — the bank under that ID has moved since the reset,
+     which means a newer bank (a fresh registration) may stand
+     there, and a stale purge must never remove it; the
+     at-reset converge pass may adopt currentVersion and retry
+     on the spot, while the user is standing in the reset and
+     no new registration can interleave on this device. A
+     blocked 403 keeps the item pending (it can land if the
+     block is lifted) and the Reset surfaces it honestly. An
+     ownership 403 retires the item (the bank was re-owned —
+     superseded). A fresh enrolment of the same ID cancels its
+     pending purge outright (see finishEnrollment). */
+  var PENDING_DELETES_KEY = 'biomPendingDeletesV1';
+  function pendingDeletesRead() {
+    try {
+      var raw = localStorage.getItem(PENDING_DELETES_KEY);
+      var rec = raw ? JSON.parse(raw) : null;
+      return (rec && Array.isArray(rec.items)) ? rec : null;
+    } catch (e) { return null; }
+  }
+  function pendingDeletesWrite(rec) {
+    try {
+      if (rec && rec.items.length) localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(rec));
+      else localStorage.removeItem(PENDING_DELETES_KEY);
+    } catch (e) {}
+  }
+  function pendingDeletesCapture() {
+    var seq = parseInt(syncPrefGet('biomSyncSeq'), 10);
+    return {
+      endpoint: syncPrefGet('biomSyncEndpoint') || SYNC_DEFAULT_ENDPOINT,
+      deviceId: syncPrefGet('biomSyncDeviceId'),
+      deviceSecret: syncPrefGet('biomSyncDeviceSecret'),
+      deviceKey: SYNC_BOOTSTRAP_KEY,
+      seq: isFinite(seq) && seq > 0 ? seq : 0
+    };
+  }
+  function pendingDeletesAdd(biomIds, versionsMap) {
+    var cap = pendingDeletesCapture();
+    var rec = pendingDeletesRead() || { v: 1, items: [] };
+    var added = 0;
+    (biomIds || []).forEach(function (id) {
+      if (!id) return;
+      if (rec.items.some(function (it) { return it.biomId === id; })) return;
+      var bv = versionsMap && typeof versionsMap[id] === 'number' ? versionsMap[id] : 0;
+      rec.items.push({ biomId: id, deletedTs: Date.now(), baseVersion: bv, endpoint: cap.endpoint, deviceId: cap.deviceId, deviceSecret: cap.deviceSecret, deviceKey: cap.deviceKey, seq: cap.seq });
+      added++;
+    });
+    if (added) pendingDeletesWrite(rec);
+    return added;
+  }
+  function pendingDeletesRemove(biomId) {
+    var rec = pendingDeletesRead();
+    if (!rec) return;
+    rec.items = rec.items.filter(function (it) { return it.biomId !== biomId; });
+    pendingDeletesWrite(rec);
+  }
+  function pendingDeletesHas(biomId) {
+    var rec = pendingDeletesRead();
+    return !!(rec && rec.items.some(function (it) { return it.biomId === biomId; }));
+  }
+  function pendingDeleteSend(item, converge, attempt) {
+    var body = { biomId: item.biomId, baseVersion: typeof item.baseVersion === 'number' ? item.baseVersion : 0 };
+    var headers = { 'Content-Type': 'application/json' };
+    var url = String(item.endpoint || SYNC_DEFAULT_ENDPOINT).replace(/\/+$/, '') + '/api/profiles/purge';
+    var signP;
+    if (item.deviceId && item.deviceSecret) {
+      headers['x-device-id'] = item.deviceId;
+      headers['x-device-key'] = item.deviceSecret;
+      var seq = (item.seq || 0) + 1;
+      signP = biomSignRequest(item.deviceSecret, item.deviceId, seq, 'POST', '/api/profiles/purge', body).then(function (sig) {
+        if (sig) { headers['x-device-seq'] = String(seq); headers['x-device-sig'] = sig; }
+        return seq;
+      }).catch(function () { return seq; });
+    } else {
+      if (item.deviceKey) headers['x-device-key'] = item.deviceKey;
+      signP = Promise.resolve(item.seq || 0);
+    }
+    return signP.then(function (usedSeq) {
+      return fetchWithTimeout(url, { method: 'POST', headers: headers, body: JSON.stringify(body) }, 15000).then(function (res) {
+        item.seq = usedSeq; // any HTTP answer proves the round trip — the server saw this sequence
+        if (res.status === 200) return 'confirmed';
+        if (res.status === 409) {
+          return readJsonSafeLocal(res).then(function (errBody) {
+            if (errBody && typeof errBody.currentVersion === 'number') item.baseVersion = errBody.currentVersion;
+            if (converge && attempt < 3) return pendingDeleteSend(item, converge, attempt + 1);
+            return 'conflict';
+          });
+        }
+        if (res.status === 403) {
+          return readJsonSafeLocal(res).then(function (errBody) {
+            if (errBody && errBody.blocked === true) return 'blocked';
+            return 'retire'; // ownership: the bank was re-owned — superseded
+          });
+        }
+        return 'retry'; // 400 / 401 / 429 / 5xx / anything else: a later automatic attempt decides
+      }).catch(function () { return 'retry'; });
+    }).catch(function () { return 'retry'; });
+  }
+  function readJsonSafeLocal(res) {
+    if (!res || typeof res.json !== 'function') return Promise.resolve(null);
+    return res.json().catch(function () { return null; });
+  }
+  var pendingDeletesFlushing = false;
+  var pendingDeletesLastBlocked = [];
+  function pendingDeletesFlush(opts) {
+    if (pendingDeletesFlushing) return Promise.resolve(0);
+    var rec = pendingDeletesRead();
+    if (!rec || !rec.items.length) return Promise.resolve(0);
+    var converge = !!(opts && opts.converge);
+    pendingDeletesFlushing = true;
+    pendingDeletesLastBlocked = [];
+    var done = 0;
+    var chain = Promise.resolve();
+    rec.items.slice().forEach(function (item) {
+      chain = chain.then(function () {
+        return pendingDeleteSend(item, converge, 1).then(function (outcome) {
+          if (outcome === 'confirmed' || outcome === 'retire' || (outcome === 'conflict' && !converge)) {
+            rec.items = rec.items.filter(function (it) { return it.biomId !== item.biomId; });
+            done++;
+          }
+          if (outcome === 'blocked') pendingDeletesLastBlocked.push(item.biomId);
+          pendingDeletesWrite(rec);
+        });
+      });
+    });
+    return chain.then(function () { pendingDeletesFlushing = false; return done; })
+      .catch(function () { pendingDeletesFlushing = false; return done; });
+  }
+  var PendingDeletes = { add: pendingDeletesAdd, remove: pendingDeletesRemove, has: pendingDeletesHas, flush: pendingDeletesFlush, lastBlocked: function () { return pendingDeletesLastBlocked.slice(); } };
+
   var Research = createBiomResearch({
     getConsent: function () { return researchConsentState(); },
     getResearchId: function () { return syncPrefGet('biomResearchId'); },
@@ -5689,7 +5928,12 @@
     }
     function finalOut(timedOut) {
       var sp = tracker.state();
-      if (sp.spoof) return spoofOut(sp);
+      // v100: same evidence-base floor as the loop's spoof exit
+      // (Chairman's order, 2026-11-30 01:20) — a scan that ends
+      // with fewer than four examined frames is judged on its
+      // match/liveness evidence, never convicted as a spoof on
+      // a two-frame base.
+      if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);
       var lv = B.passiveLivenessCheck(poses);
       var liveRois = B.selectPalmprintLiveRois(frames);
       if (!liveRois) { fieldRec(null, null, lv.pass ? 'pass' : 'fail', 'rejected', sp.lightTag, { probeHand: scanHand(), profileHand: profileHand }); return finish({ fail: 'No usable open palm with readable print detail found in the scan. Nothing was verified. Show one open palm to the camera, fingers spread, in good light, and run the scan again. (' + analysed + ' frames scanned, ' + coded + ' produced a readable palm code.' + (lastHint ? ' Last guidance shown: ' + lastHint : '') + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')' }); }
@@ -5859,15 +6103,33 @@
           if (r.detFailed) { detFails++; detTotal++; } else detFails = 0;
           if (r.pose) { handFrames++; Research.tapFrame(frame); }
           stLm += r.lmMs || 0; stEnc += r.encMs || 0;
-          // Every analysed frame feeds the spoof tracker, carrying
-          // its landmarks so the v36 grid gate reads the palm region
-          // only — same evidence, same aggregation as the bursts.
+          // Every analysed frame is SAMPLED for the spoof evidence,
+          // carrying its landmarks so the v36 grid gate reads the
+          // palm region only.
           // v69: the tracker itself now refuses handless frames
           // (see makeSpoofTracker) — a frame with no hand read
           // carries no spoof evidence.
           // v39: the frame's own sample verdict is also recorded
           // against its frame index for the fast-win pair check.
-          var sample = tracker.add(frame, r.lm);
+          // v100 (Chairman's order, 2026-11-30 01:20 — his genuine
+          // hand convicted as spoofing at wallet entry): only
+          // COMPLETE frames are RECORDED into the tracker's
+          // aggregate — the same frames the matcher itself trusts
+          // (the v53 full-hand rule below scores only
+          // frameComplete frames). Before v100 an incomplete,
+          // still-positioning frame — hand entering, cropped,
+          // hull unstable, the downscaled frame mostly background
+          // — carried full conviction weight while the matcher
+          // refused to score it, so a genuine scan could be
+          // convicted on frames never eligible to match. An
+          // incomplete frame is still sampled (its per-frame
+          // verdict, brightness and glare feed frameSpoof and the
+          // session signals exactly as before); it simply cannot
+          // convict. A screen replay presents a complete palm
+          // image, so its frames are recorded and flagged exactly
+          // as before — the frames that can convict are now
+          // precisely the frames that could verify.
+          var sample = r.frameComplete === true ? tracker.add(frame, r.lm) : spoofSample(frame, r.lm);
           frames.push(r);
           frameSpoof.push(sample ? !!sample.spoof : null);
           var myIdx = frames.length - 1;
@@ -5961,7 +6223,19 @@
         return finish({ fail: DETECTOR_FAIL_MSG + ' Nothing was verified.', detectorFailed: true, diag: { edcc: null, neural: null, probeHand: null, profileHand: profileHand, handGate: false } });
       }
       var sp = tracker.state();
-      if (sp.spoof) return spoofOut(sp);
+      /* v100 (Chairman's order, 2026-11-30 01:20): the spoof EXIT
+         additionally needs an evidence base — at least four
+         examined frames — before it may end the scan. Before
+         v100 the aggregate (flagged >= max(2, ceil(checked/2)))
+         could convict on the first two examined frames, the
+         least representative frames of the scan, while a win
+         already demanded three. The aggregation rule itself is
+         unchanged and the win check below keeps its !sp.spoof
+         guard, so a scan the tracker is convicting is never
+         honoured while the base builds; a screen replay flags
+         essentially every frame and still convicts on the
+         fourth examined frame. */
+      if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);
       var lv = B.passiveLivenessCheck(poses);
       // A match may not be honoured until the spoof gate has examined
       // at least three frames. A 1-snap match can complete inside
@@ -5974,7 +6248,7 @@
       // rejection above also runs first: if the tracker has
       // convicted the scan on the frames examined so far, no win
       // is honoured.
-      if (win && lv.pass && sp.framesChecked >= 3 && (!strictMoney || moneyGate.confirmed('target'))) return verifiedOut();
+      if (win && lv.pass && !sp.spoof && sp.framesChecked >= 3 && (!strictMoney || moneyGate.confirmed('target'))) return verifiedOut();
       if (win && lv.pass && statusEl) setStatus('Palm matched — confirming this is a live hand, not a screen…');
       // v49: in a money scan, a latched win that still lacks its
       // second confirming frame says so — the scan keeps running
@@ -6679,14 +6953,22 @@
     var flow = ['details', 'palm', 'done'];
     var idx = flow.indexOf(step);
     if (idx >= 0) {
-      $('enrollProgress').textContent = 'Step ' + (idx + 1) + ' of ' + flow.length + ' — ' + STEP_LABEL[step];
-      /* v64 (Seat 1 M-1): progress moves by transform (scaleX), never
-         by animating width — the bar's CSS transition targets
-         transform only. */
-      $('enrollProgressBar').style.transform = 'scaleX(' + ((idx + 1) / flow.length) + ')';
-      /* v67: the design's numbered step dots ride the same
-         step index — presentation only, the flow is unchanged. */
-      document.querySelectorAll('.enrolldot').forEach(function (d, di) {
+      /* v100 (Chairman's layout ruling, 2026-11-30 01:36 — the
+         reference UI's step header): ONE step header — three
+         labelled segments (bar + "N · label") driven by this
+         same step index. It replaces the v67 numbered dots AND
+         the separate progress bar AND the "Step X of 3" text
+         line (three indicators for one fact was the clutter
+         the ruling removes); the step name now rides the
+         segments' aria-label. Segment fills are class-toggled
+         backgrounds — no width animation (the v64 M-1 concern
+         stands). Our flow order is unchanged: details first,
+         then the palm scan, then done — the reference mock
+         scans first; the pipeline order is ours and is NOT
+         reordered (flagged in the v100 report). */
+      var stepsEl = $('enrollSteps');
+      if (stepsEl) stepsEl.setAttribute('aria-label', 'Step ' + (idx + 1) + ' of ' + flow.length + ' — ' + STEP_LABEL[step]);
+      document.querySelectorAll('.estep').forEach(function (d, di) {
         d.classList.toggle('on', di === idx);
         d.classList.toggle('done', di < idx);
       });
@@ -6732,6 +7014,15 @@
          them; it remains for the pre-v97 records' shape. */
       if (enrollBankWeak) person.bankHealth = enrollBankWeak;
       return DB.put('people', person).then(function () {
+        /* v100 (Chairman's interim ruling, 2026-11-30 01:25):
+           a fresh enrolment of an ID that still carries a
+           pending server purge CANCELS that purge — the user
+           is re-creating this ID under their own hand right
+           now, and a stale purge landing afterwards would
+           remove the brand-new bank. The old bank's fate is
+           governed by the push below (create / reenrol rules),
+           never by the cancelled purge. */
+        if (PendingDeletes.has(person.id)) PendingDeletes.remove(person.id);
         // v56 Scan Sync: the new bank upserts and the enrol scan
         // record queues (no-ops when sync is off).
         Sync.noteProfile(person);
@@ -7384,24 +7675,27 @@
   /* The Palm Loyalty section (My Account): computed balance,
      the weekly streak with its freeze state, how it works —
      factual mechanics only: NO point value and NO expiry are
-     quoted anywhere, because neither is set (D3); the copy says
-     plainly that what points will be worth is announced by the
-     merchant programme — and the recent ledger events with
-     their signed direction, plus merchant offers rendered from
-     LOYALTY_CONFIG.offers (empty state while none is funded). */
+     quoted anywhere, because neither is set (D3) — and the
+     recent ledger events with their signed direction, plus
+     merchant offers rendered from LOYALTY_CONFIG.offers
+     (empty state while none is funded). v100 (Chairman's
+     clutter order, 2026-11-30 01:21): the explanatory copy is
+     cut to the minimal-copy rule — the two earn facts in one
+     line, the freeze rule in one line; the counting-method
+     and programme-announcement prose is gone. */
   function loyaltySectionHTML(me) {
     var bal = loyaltyBalanceOf(me);
     var events = (me && Array.isArray(me.loyaltyEvents)) ? me.loyaltyEvents : [];
     var streak = B.loyaltyStreak(events, Date.now(), LOYALTY_CONFIG.streakMilestoneWeeks);
     var html = '<div class="kv"><b>Points balance:</b> <span class="num">' + bal.toLocaleString() + ' pts</span></div>';
-    html += '<p class="sub" style="margin:10px 0 0">Every time a shop scans your palm, you earn points. Paying with Biom Pay earns points too. Your points are counted from the list below — nothing is added for a scan or a payment that did not happen. Shops will announce what the points can be used for.</p>';
+    html += '<p class="sub" style="margin:10px 0 0">Every time a shop scans your palm, you earn points. Paying with Biom Pay earns points too. Shops will announce what the points can be used for.</p>';
     html += '<div class="kv" style="margin-top:12px"><b>Weekly palm streak:</b> ' + streak.weeks + (streak.weeks === 1 ? ' week' : ' weeks');
-    if (streak.freezesHeld > 0) html += '<br><b>Streak freeze:</b> 1 held — it will cover one missed week automatically, so your streak survives it.';
-    else html += '<br><span style="color:var(--muted)">Streak freeze: none held. Reaching ' + LOYALTY_CONFIG.streakMilestoneWeeks + ' weeks in a row earns one — it covers a missed week so the streak survives. Freezes are earned, never bought.</span>';
+    if (streak.freezesHeld > 0) html += '<br><b>Streak freeze:</b> 1 held — it covers one missed week automatically.';
+    else html += '<br><span style="color:var(--muted)">Streak freeze: none held — reach ' + LOYALTY_CONFIG.streakMilestoneWeeks + ' weeks in a row to earn one; it covers a missed week. Freezes are earned, never bought.</span>';
     html += '</div>';
     html += '<h3 style="margin:16px 0 8px">Points statement</h3>';
     if (!events.length) {
-      html += '<p class="sub" style="margin:0">No points activity recorded yet. Your earns will appear here as they happen.</p>';
+      html += '<p class="sub" style="margin:0">No points activity yet.</p>';
     } else {
       var rows = '';
       var recent = events.slice(-10).reverse();
@@ -8747,7 +9041,18 @@
     // longer a scan and so can no longer fail as one. The
     // panel itself stays where it belongs: on actual scan
     // failures — terminal, money auth, quick verify.
-    var diagHtml = scanDiagHTML(out && out.diag);
+    // v100 (Chairman's clutter order, 2026-11-30 01:21): the
+    // numeric diagnosis panel no longer renders on THIS
+    // customer card — score/bar readouts ("PalmNet score:
+    // 0.000 — the bar is 0.59") are developer diagnostics, and
+    // customers see verdicts, not numbers. The customer card
+    // shows the verdict, the plain-language "What to try next"
+    // guidance and the Strengthen offer; the measured panel
+    // itself (scanDiagHTML / B.scanDiagnosisLines) is
+    // unchanged and still renders on the terminal's failure
+    // surfaces, the owner tooling it was built for. The scan
+    // RECORD keeps its scores exactly as before (Sync.noteScan
+    // below) — only the customer rendering changes.
     var ctx = walletScanCtx;
     // v56 Scan Sync: a judged scan that failed queues its record
     // too — the Chairman asked to see every scan, not only passes.
@@ -8788,7 +9093,7 @@
       extraHtml += '<div style="margin-top:10px"><button class="btn primary" id="wScanStrengthen">Strengthen your palm</button>' +
         '<div class="sub" style="margin-top:6px">This palm was enrolled once and never strengthened. Adding angles gives the scanner more of your palm to recognise, so scans like this one pass more reliably.</div></div>';
     }
-    $('wScanDiag').innerHTML = diagHtml + extraHtml;
+    $('wScanDiag').innerHTML = extraHtml;
     var strengthenBtn = $('wScanStrengthen');
     if (strengthenBtn) strengthenBtn.addEventListener('click', function () {
       var p = walletSessionPerson();
@@ -8921,22 +9226,41 @@
      Linked Wallets, where it always belonged. The money path
      itself is untouched: the same walletApplyAddMoney on the
      same real account record, under the same strict-money palm
-     authorisation. With no funding account linked the sheet
-     says so plainly and points at Profile — nothing is faked. */
+     authorisation.
+     v100 (Chairman's order, 2026-11-30 04:49): the funding-
+     account LINK GATE is removed — a wallet with NO linked
+     funding account adds exactly like a linked one. The money
+     is demo money either way, so an unlinked add settles
+     against the built-in DEMO funding account below and every
+     surface that names the source says so honestly. The demo
+     account rides only on the working copy handed to
+     walletApplyAddMoney and is stripped from the record before
+     it is stored, so a profile's real linked accounts are
+     never rewritten by an add. */
+  var DEMO_FUNDING_ACCOUNT = { id: 'demo-funding', type: 'Demo', label: 'TSG Biom demo funding (no linked account)' };
+  /* The funding plan for an Add Money: the wallet's first real
+     linked account when one exists; otherwise a working copy of
+     the person carrying the demo funding account, so the frozen
+     walletApplyAddMoney settles the add exactly as it does for
+     a linked wallet. */
+  function addMoneyPerson(person) {
+    var w = B.walletEnsurePerson(person).wallet;
+    var first = w.linkedAccounts && w.linkedAccounts[0];
+    if (first) return { person: person, account: first, demo: false };
+    var copy = {}; Object.keys(person).forEach(function (k) { copy[k] = person[k]; });
+    var wc = {}; Object.keys(w).forEach(function (k) { wc[k] = w[k]; });
+    wc.linkedAccounts = [DEMO_FUNDING_ACCOUNT];
+    copy.wallet = wc;
+    return { person: copy, account: DEMO_FUNDING_ACCOUNT, demo: true };
+  }
   function renderAddFromLine(me) {
-    var w = B.walletEnsurePerson(me).wallet;
-    var first = w.linkedAccounts[0] || null;
-    var scanBtn = document.getElementById('wAddScan');
-    if (first) {
-      $('wAddFromLine').textContent = 'From ' + first.type + ' — ' + first.label + ' (your linked funding account, set on Profile → Linked Wallets).';
-      $('wAddNoAccount').classList.add('hidden');
-      if (scanBtn) scanBtn.disabled = false;
+    var plan = addMoneyPerson(me);
+    if (plan.demo) {
+      $('wAddFromLine').textContent = 'From Demo — TSG Biom demo funding (no funding account linked). Demo money only.';
     } else {
-      $('wAddFromLine').textContent = '';
-      $('wAddNoAccount').classList.remove('hidden');
-      if (scanBtn) scanBtn.disabled = true;
+      $('wAddFromLine').textContent = 'From ' + plan.account.type + ' — ' + plan.account.label + ' (your linked funding account, set on Profile → Linked Wallets).';
     }
-    return first;
+    return plan.account;
   }
   /* v64 (Seat 3 R-UX2 + Seat 1 M-3): projected post-transaction
      balance on the amount screens — display-only arithmetic from the
@@ -8970,21 +9294,16 @@
     renderAddFromLine(me);
   });
   $('wAddBack').addEventListener('click', function () { renderWallet(); });
-  $('wAddGoLink').addEventListener('click', function () {
-    go('account');
-    setTimeout(function () {
-      var d = $('acDetail-linked');
-      if (d) { d.classList.remove('hidden'); d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    }, 350);
-  });
   $('wAddScan').addEventListener('click', function () {
     var me = walletSessionPerson();
     if (!me) return;
     var amt = B.walletValidateAmount($('wAddAmount').value);
     if (!amt.ok) { $('wAddMsg').innerHTML = '<div class="error">' + esc(amt.error) + '</div>'; return; }
-    var firstAccount = B.walletEnsurePerson(me).wallet.linkedAccounts[0];
-    var accountId = firstAccount ? firstAccount.id : '';
-    if (!accountId) { $('wAddMsg').innerHTML = '<div class="error">Link a funding account first — on Profile → Linked Wallets. Add Money needs an account to add from.</div>'; return; }
+    /* v100 (Chairman's order, 2026-11-30 04:49): no funding-
+       account gate — the add proceeds linked or unlinked; an
+       unlinked wallet settles against the demo funding account
+       (addMoneyPerson), labelled as demo everywhere it shows. */
+    var usedDemoFunding = false;
     showWalletScan({
       title: 'Add money — confirm with your own palm',
       syncKind: 'money-auth', // v56 Scan Sync kind for this context
@@ -9002,13 +9321,29 @@
         var peopleReady = DB.all('people');
         peopleReady.catch(function () {}); // hygiene branch — the stream's own branch carries the rejection
         return DB.get('people', me.id).then(function (got) {
-          var fresh = got || me;
+          /* v100: the by-id record is planned the same way as the
+             session person — a real linked account when present,
+             the demo funding account (working copy only) when
+             not, so the strict scan and the settle run unchanged
+             for an unlinked wallet. */
+          var plan = addMoneyPerson(got || me);
+          var fresh = plan.person;
+          var accountId = plan.account.id;
+          usedDemoFunding = plan.demo;
           return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, [], null, function () {}, walletControl, { strictMoney: true, peopleReady: peopleReady }).then(function (out) {
             var auth = authFromVerify(out, fresh.id);
             if (!auth.verified) { walletScanFailed(out); return; }
             return DB.nextSeq('demoSeq', 1).then(function (seq) {
               var res = B.walletApplyAddMoney(fresh, amt.amount, accountId, auth, Date.now(), B.walletDemoRef(seq));
               if (!res.ok) { $('wScanMsg').innerHTML = '<div class="error">' + esc(res.error) + '</div>'; $('wScanRun').disabled = false; return; }
+              /* v100: the demo funding account was working-copy
+                 only — strip it before the record is stored, so
+                 the stored profile keeps exactly the linked
+                 accounts it really has (none, here). The ledger
+                 entry keeps its honest Demo source naming. */
+              if (usedDemoFunding) {
+                res.person.wallet.linkedAccounts = res.person.wallet.linkedAccounts.filter(function (a) { return !a || a.id !== DEMO_FUNDING_ACCOUNT.id; });
+              }
               return DB.put('people', res.person).then(function () {
                 /* v67: the Inbox event is written HERE — on the
                    success path only, after the updated record is
@@ -9042,8 +9377,11 @@
      amount, then scans their OWN palm under the strict money
      rule: a fourth strict site, added by his explicit order.
      The payment completes exactly as a terminal Biom Pay does
-     today — same linked-wallet requirement, same biometric-only
-     limits, same BIOM-PAY record and status — and Palm Loyalty
+     today — no linked-wallet requirement (v100, Chairman's
+     order 2026-11-30 01:20: the palm authorisation alone
+     authorises; a linked wallet only routes the bKash sandbox
+     rail), same biometric-only limits, same BIOM-PAY record
+     and status — and Palm Loyalty
      points (1 per BDT 10) are credited only after the payment
      record exists (the v59 D6 rule). */
   $('wPayOpen').addEventListener('click', function () {
@@ -9107,11 +9445,15 @@
             if (!auth.verified) { walletScanFailed(out); return; }
             scanTimerStop('w'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
             Sync.noteScan({ kind: 'money-auth', profileName: fresh.name, biomId: fresh.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Verified' });
-            if (!fresh.walletProvider) {
-              $('wScanMsg').innerHTML = '<div class="error">Biom Pay not created: your profile has no linked bKash / Nagad wallet.</div>';
-              $('wScanRun').disabled = false;
-              return;
-            }
+            /* v100 (Chairman's order, 2026-11-30 01:20): the
+               linked-wallet gate is REMOVED — the strict palm
+               authorisation above is the whole authority for a
+               Biom Pay, exactly as the terminal flow's record
+               stands on the scan. A linked bKash wallet now only
+               routes the sandbox rail (the probe/branch below);
+               an unlinked profile settles on the demo path with
+               an empty provider, honestly labelled as a TSG Biom
+               record. The biometric-only limits below stand. */
             if (fresh.limits && fresh.limits.perTx && amount > fresh.limits.perTx) {
               $('wScanMsg').innerHTML = '<div class="error">Biom Pay not created: ' + fmtBDT(amount) + ' exceeds your biometric-only per-transaction limit of ' + fmtBDT(fresh.limits.perTx) + '. Payments above the limit are not created.</div>';
               $('wScanRun').disabled = false;
@@ -9143,7 +9485,7 @@
                     return renderWallet().then(function () {
                       $('wHomeMsg').innerHTML = '<div class="success">Biom Pay complete — ' + fmtBDT(amount) + ' of demo money at ' + esc(store) + '.' +
                         (payPts > 0 ? ' Palm Loyalty: +' + payPts + ' points awarded — balance ' + Number(fresh.loyaltyPoints || 0) + ' points.' : '') +
-                        '<br>Scanned in ' + ScanTimers.w.elapsedText() + '.<br>Record ID: ' + esc(tx.id) + ' (TSG Biom record — not a ' + esc(tx.provider) + ' TrxID)<br>Status: ' + esc(tx.status) + '</div>';
+                        '<br>Scanned in ' + ScanTimers.w.elapsedText() + '.<br>Record ID: ' + esc(tx.id) + (tx.provider ? ' (TSG Biom record — not a ' + esc(tx.provider) + ' TrxID)' : ' (TSG Biom record)') + '<br>Status: ' + esc(tx.status) + '</div>';
                       toast('Biom Pay complete: ' + tx.id);
                       Snd.chime();
                     });
@@ -9623,8 +9965,8 @@
           '<div class="lr-main"><div class="lr-name">' + esc(me.walletProvider) + ' — Biom Pay</div><div class="lr-sub">' + esc(B.maskWalletNumber(me.walletNumber)) + '</div></div>' +
           '<span class="badge ok">Linked</span></div>');
       }
-      if (!hasBkash) linkedRows.push(provRow('bKash', false, 'No bKash wallet linked — link one at registration or ask the device owner (Settings → Biom Pay wallet).'));
-      if (!hasNagad) linkedRows.push(provRow('Nagad', false, 'No Nagad wallet linked — link one at registration or ask the device owner (Settings → Biom Pay wallet).'));
+      if (!hasBkash) linkedRows.push(provRow('bKash', false, 'No bKash wallet linked.'));
+      if (!hasNagad) linkedRows.push(provRow('Nagad', false, 'No Nagad wallet linked.'));
       if ($('acLinkedBody')) $('acLinkedBody').innerHTML = linkedRows.join('');
       /* v96: My Palm coverage — the same guided-views record
          the Strengthen page writes, so Profile and Strengthen
@@ -10785,6 +11127,21 @@
       cancelBtn.disabled = true;
       ProfileDeletion.deleteProfile(personId).then(function (outcome) {
         if (!outcome.deleted) throw new Error('not-found');
+        /* v100 (Chairman's interim ruling, 2026-11-30 01:25):
+           the server removal gets the same guarantee the Reset
+           carries. A confirmed tombstone clears any stale
+           pending entry for this ID; an unconfirmed one
+           ('pending') is ALSO captured into the pending-delete
+           record, so the removal survives even a later device
+           reset wiping the sync outbox, and completes itself
+           via the purge route. The 'inactive' branch (sync off
+           by the user's own choice) keeps its existing honest
+           behaviour — nothing is sent behind a sync-off
+           setting, and the copy below says exactly that. */
+        if (outcome.server === 'tombstoned') PendingDeletes.remove(personId);
+        else if (outcome.server === 'pending') {
+          DB.getMeta('syncVersions', {}).then(function (versions) { PendingDeletes.add([personId], versions || {}); }).catch(function () {});
+        }
         var serverLine = outcome.server === 'tombstoned'
           ? 'The palm bank synced to your TSG Biom server has been marked deleted there too.'
           : outcome.server === 'pending'
@@ -11073,21 +11430,28 @@
     });
   }
   /* v97 (Chairman's order, 2026-11-29): Reset this device — the
-     LOCAL-only fresh start, reachable with no wallet open. The
-     two existing erases cannot serve a locked-out user: Delete
-     my data (v69) needs an open wallet session, Delete All Data
-     is owner-only, and both tombstone banks on the server. This
-     reset sends NOTHING to the server — no tombstones, no scan
-     records, no profile writes. It clears this device's stores
-     and sync prefs and reloads into the first-run flow. Server
-     copies — including any block and its reason — are untouched,
-     and the pull re-learns server truth (blocked state
-     included) on the next boot, so a reset can never launder a
-     block: identity is keyed on the server by Biom ID, and a
-     fresh registration from a blocked IP is refused there
-     (v79). The vault key survives, exactly as in the v61 wipe:
-     it is not biometric data, and a saved recovery sheet stays
-     valid. */
+     fresh start reachable with no wallet open. The two existing
+     erases cannot serve a locked-out user: Delete my data (v69)
+     needs an open wallet session, and Delete All Data is
+     owner-only.
+     v100 (Chairman's interim ruling, 2026-11-30 01:25 — this
+     OVERRIDES the v97 local-only spec "for the time being"):
+     the reset is no longer local-only. BEFORE the local wipe,
+     the authenticated server purge goes out for every profile
+     stored on this device (POST /api/profiles/purge, full
+     removal — see PendingDeletes). A bounded converge pass is
+     attempted; whatever cannot be confirmed stays in the
+     pending-delete record, which survives the wipe and fires
+     automatically on the next boot/reconnect until a 200
+     confirms removal.
+     Only then does the local wipe run — unchanged: this
+     device's stores and sync prefs cleared, reload into the
+     first-run flow. A reset still can never launder a block:
+     the IP-block registry is server-side and is not the ID's
+     details (his ruling), and a fresh registration from a
+     blocked IP is refused there (v79). The vault key survives,
+     exactly as in the v61 wipe: it is not biometric data, and
+     a saved recovery sheet stays valid. */
   function wireResetDevice() {
     var btn = $('resetDeviceBtn');
     if (!btn) return;
@@ -11122,18 +11486,52 @@
       if (input.value.trim() !== 'DELETE') return;
       confirmBtn.disabled = true;
       cancelBtn.disabled = true;
-      DB.clearAll().then(function () {
-        /* The local half of the v46 wipe only: the same sync
-           prefs list, the engine reset, the version stamps —
-           and none of its server half (no tombstones are
-           queued, nothing is flushed). */
+      msg.innerHTML = '<div class="notice">Removing the server copies first…</div>';
+      /* v100: the server half runs BEFORE the local wipe (see
+         the ruling note above): every stored profile's Biom ID
+         is captured into the pending-delete record FIRST —
+         with its last known server version and the credential
+         that signs for it, BEFORE the prefs below are removed —
+         then a bounded converge pass fires the purge
+         (POST /api/profiles/purge) at once. Whatever the pass
+         cannot confirm (offline, rate-limited) simply stays in
+         the record and completes itself on the next
+         boot/reconnect; a blocked profile's refusal is
+         remembered and stated honestly in the result below —
+         the local wipe proceeds regardless, but server removal
+         is never claimed for it. The local wipe never waits on
+         the network beyond the bounded attempt. */
+      var resetBlockedIds = [];
+      loadSnapshot().then(function (snap) {
+        var people = (snap && snap.people) || [];
+        var ids = people.map(function (p) { return p && p.id; }).filter(Boolean);
+        if (!ids.length) return;
+        return DB.getMeta('syncVersions', {}).catch(function () { return {}; }).then(function (versions) {
+          PendingDeletes.add(ids, versions || {});
+          return Promise.race([PendingDeletes.flush({ converge: true }), new Promise(function (res) { setTimeout(res, 12000); })]);
+        }).then(function () {
+          resetBlockedIds = PendingDeletes.lastBlocked();
+        }).catch(function () {});
+      }).then(function () { return DB.clearAll(); }).then(function () {
+        /* The local half of the v46 wipe: the same sync prefs
+           list, the engine reset, the version stamps. The
+           pending-delete record's key is deliberately NOT in
+           this list — it survives so the server removal can
+           complete itself on the next boot/reconnect. */
         ['biomSyncEndpoint', 'biomSyncDeviceKey', 'biomSyncLabel', 'biomSyncOn', 'biomSyncDeviceId', 'biomSyncDeviceSecret', 'biomSyncSeq'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
         try { Sync.reset(); } catch (e) {}
         try { localStorage.setItem(DV_KEY, APP_DATA_VERSION); } catch (e) {}
         try { localStorage.setItem(DBV_KEY, APP_DATA_VERSION); } catch (e) {}
         closePanel();
         cancelBtn.disabled = false;
-        msg.innerHTML = '<div class="success">This device has been reset — it now holds no accounts. Reloading…</div>';
+        /* v100: a blocked profile's server removal is refused
+           while its block stands (purge contract) — the result
+           says so plainly instead of implying a full server
+           removal; the pending record keeps the removal and
+           completes it if the block is lifted. */
+        msg.innerHTML = resetBlockedIds.length
+          ? '<div class="success">This device has been reset — it now holds no accounts. One blocked account\'s server copy could not be removed: the server refuses removal while its block stands, so that removal stays pending and completes if the block is lifted. Reloading…</div>'
+          : '<div class="success">This device has been reset — it now holds no accounts. Reloading…</div>';
         toast('Device reset. The app is empty.');
         setTimeout(function () { location.reload(); }, 1500);
       }).catch(function () {
@@ -11151,10 +11549,10 @@
      immediately, so a record created offline (or whose attempt
      failed) gets its next attempt from the event itself, not
      from the next scan, the next boot or a manual tap. */
-  window.addEventListener('online', function () { Sync.onOnline(); renderSyncStatus(); });
+  window.addEventListener('online', function () { PendingDeletes.flush(); Sync.onOnline(); renderSyncStatus(); }); // v100: pending purges retry on reconnect, ahead of the outbox
   window.addEventListener('offline', function () { renderSyncStatus(); });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { Sync.onVisible(); renderSyncStatus(); }
+    if (!document.hidden) { PendingDeletes.flush(); Sync.onVisible(); renderSyncStatus(); } // v100: and on return to the app
   });
   /* v81: research-mode controls — the consent overlay's two
      answers and the standing Settings / More toggles all land
@@ -12187,7 +12585,12 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
          layer's fetchFn. A background sync failure is swallowed
          here exactly as the flush's own status reporting already
          handles it; the next flush retries from the outbox. */
-      return Sync.revive().then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
+      /* v100: pending server purges fire FIRST — a reset's
+         unfinished removal completes itself before the outbox
+         flush and the pull, so a re-registered ID's new bank
+         never races its own stale purge (the enrolment path
+         also cancels a pending purge for its ID outright). */
+      return PendingDeletes.flush().then(function () { return Sync.revive(); }).then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
     })
     .catch(function () { dropBootSplash(); }); // v75: fail-open — a boot error must never leave the splash up (the 6 s watchdog above is the second backstop)
 })();

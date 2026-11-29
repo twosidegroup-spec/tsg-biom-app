@@ -73,9 +73,11 @@ check('DC enrol redesign: the page is Register Your Palm in the fresh presentati
   htmlSrc.indexOf('Your palm. Your wallet. Your identity.') !== -1 &&
   cssSrc.indexOf('.enroll-side{display:none}') !== -1 &&
   cssSrc.indexOf('#page-enrol .enroll-main{max-width:680px;margin:0 auto}') !== -1);
-check('DC enrol redesign: the step dots are one connected rail',
-  cssSrc.indexOf('.enrolldots{display:flex;gap:8px;margin-top:12px;width:max-content;position:relative}') !== -1 &&
-  cssSrc.indexOf('.enrolldots::before') !== -1);
+check('DC enrol redesign: the step header is the reference UI\'s labelled segments (v100 re-pin, Chairman\'s layout ruling 2026-11-30 01:36 — replaces the v94 dot rail: one step header, bar + label per step, our flow order details → palm → done)',
+  cssSrc.indexOf('.enrollsteps{display:flex;gap:6px;margin:12px 0 16px}') !== -1 &&
+  cssSrc.indexOf('.estep i{display:block;height:4px') !== -1 &&
+  htmlSrc.indexOf('1 · Your details') !== -1 && htmlSrc.indexOf('2 · Palm scan') !== -1 && htmlSrc.indexOf('3 · Done') !== -1 &&
+  htmlSrc.indexOf('enrolldots') === -1);
 check('DC scan surfaces stay solid (the fresh layer styles no camera surface — the palm guide is an outline overlay only — and the camera wrap itself carries no blur)',
   dc.indexOf('.camwrap{') === -1 &&
   (function () { const i = cssSrc.indexOf('.camwrap{'); const rule = i === -1 ? '' : cssSrc.slice(i, i + 220);

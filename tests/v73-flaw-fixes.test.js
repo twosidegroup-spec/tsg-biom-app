@@ -267,12 +267,12 @@ check('F4 the identify static-liveness exit counts hand-frames, not analysed fra
       seg.indexOf('var handFrames = 0;') !== -1 &&
       seg.indexOf('if (r.pose) { handFrames++;') !== -1;
   })());
-check('F4 the verify stream ordering is unchanged (detector-first, hand-frames static guard)',
+check('F4 the verify stream ordering is unchanged (detector-first, hand-frames static guard) (v100 re-pin, Chairman\'s order 2026-11-30 01:20: the spoof exit now also requires a four-frame evidence base — the detector-first ordering this check pins is unchanged)',
   (function () {
     const seg = sliceBetween(appSrc, 'function streamVerifyPalm', 'function streamIdentifyPalm');
     const loopAt = seg.indexOf('function loop()');
     const detAt = seg.indexOf('if (detFails >= 3)', loopAt);
-    const spoofAt = seg.indexOf('if (sp.spoof)', loopAt);
+    const spoofAt = seg.indexOf('if (sp.spoof && sp.framesChecked >= 4)', loopAt);
     return loopAt !== -1 && detAt !== -1 && spoofAt !== -1 && detAt < spoofAt && seg.indexOf("if (lv.verdict === 'static' && handFrames >= 6)") !== -1;
   })());
 

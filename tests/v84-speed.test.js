@@ -89,8 +89,8 @@ check('MIGRATION the v84 step is declared a pure adoption in biometrics.js',
 check('FREEZE the shipped bars are untouched (EDCC 0.32 / PalmNet 0.5895) and the strict money margins stand',
   B.PALMPRINT_THRESHOLD === 0.32 && B.PALMNET_THRESHOLD === 0.5895 &&
   B.MONEY_MARGIN_EDCC === 0.10 && B.MONEY_MARGIN_NEURAL === 0.15);
-check('FREEZE the strict two-frame money gate is still the honoured win condition in loop()',
-  verify.indexOf("if (win && lv.pass && sp.framesChecked >= 3 && (!strictMoney || moneyGate.confirmed('target'))) return verifiedOut();") !== -1 &&
+check('FREEZE the strict two-frame money gate is still the honoured win condition in loop() (v100 re-pin, Chairman\'s order 2026-11-30 01:20: the condition gains the explicit !sp.spoof guard because the spoof exit above it now waits for a four-frame evidence base — a convicting tracker must still never let a win be honoured; the money gate itself is byte-identical)',
+  verify.indexOf("if (win && lv.pass && !sp.spoof && sp.framesChecked >= 3 && (!strictMoney || moneyGate.confirmed('target'))) return verifiedOut();") !== -1 &&
   verify.indexOf('moneyGate.noteVerified(\'target\', frameIdx)') !== -1);
 check('TIMERS the v74 timer machinery is intact (four surfaces, one createScanTimer) and no v84 code touches a timer start/stop',
   appSrc.indexOf('var ScanTimers = { w: createScanTimer(), e: createScanTimer(), t: createScanTimer(), u: createScanTimer() };') !== -1 &&

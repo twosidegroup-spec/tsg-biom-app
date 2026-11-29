@@ -179,10 +179,6 @@
       </div>
       <p class="balanceline" id="wAddProjected" style="margin-top:10px"></p>
       <p class="balanceline" id="wAddFromLine" style="margin-top:10px"></p>
-      <div id="wAddNoAccount" class="hidden" style="margin-top:10px">
-        <div class="notice">No funding account is linked to this wallet yet. Link one in Profile → Linked wallets.</div>
-        <button class="btn" id="wAddGoLink" style="margin-top:10px">Go to Linked Wallets</button>
-      </div>
       <div class="feerow"><span>Fee</span><b>BDT 0</b></div>
       <p class="sub" style="margin:0">Demo money moves inside this app only — no fee is charged and no real account is contacted.</p>
       <div id="wAddMsg" style="margin-top:12px"></div>
@@ -433,10 +429,10 @@
     </div>
     <div class="card seccard" id="deviceResetCard" style="margin-top:16px">
       <h2>Reset this device</h2>
-      <p class="sub" style="margin:0 0 10px">Clears everything stored on this device — accounts, palm codes, wallets and the scan queue — and returns the app to the start. This device only: nothing is sent to the server, and server copies are not deleted.</p>
+      <p class="sub" style="margin:0 0 10px">Clears everything stored on this device — accounts, palm codes, wallets and the scan queue — and returns the app to the start. The accounts are also removed from the TSG Biom server: the removal is sent before the wipe, and if it cannot be confirmed it completes automatically on the next connection.</p>
       <button class="btn danger" id="resetDeviceBtn">Reset this device</button>
       <div id="resetConfirm" class="hidden" style="margin-top:12px">
-        <div class="error"><b>This clears this device only.</b><br><span id="resetCounts"></span><br>It cannot be undone. Your server copies stay as they are.</div>
+        <div class="error"><b>This clears this device and removes its accounts from the server.</b><br><span id="resetCounts"></span><br>It cannot be undone.</div>
         <label for="resetConfirmInput" style="margin-top:12px">Type DELETE to confirm</label>
         <input id="resetConfirmInput" placeholder="DELETE" autocomplete="off" autocapitalize="characters">
         <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap">
@@ -694,9 +690,11 @@
     <h1>Register your palm</h1>
     <p class="regtag">Your palm. Your wallet. Your identity.</p>
     <p class="sub">Create your Biom wallet — name, phone, then your palm.</p>
-    <div class="progresslabel" id="enrollProgress">Step 1 of 3 — Your details</div>
-    <div class="enrolldots" aria-hidden="true"><span class="enrolldot on">1</span><span class="enrolldot">2</span><span class="enrolldot">3</span></div>
-    <div class="progress" style="margin:10px 0 16px"><i id="enrollProgressBar"></i></div>
+    <div class="enrollsteps" id="enrollSteps" role="img" aria-label="Step 1 of 3 — Your details">
+      <div class="estep on"><i></i><span>1 · Your details</span></div>
+      <div class="estep"><i></i><span>2 · Palm scan</span></div>
+      <div class="estep"><i></i><span>3 · Done</span></div>
+    </div>
 
     <div id="enroll-details" class="card">
       <div class="row">

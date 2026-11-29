@@ -224,11 +224,11 @@ function fakeDeps(opts) {
   check('SPOOF the tracker refuses handless frames (no landmarks, no spoof evidence)',
     sliceBetween(appSrc, 'function makeSpoofTracker()', '/* Registration (v45').indexOf('if (!lm) return null;') !== -1);
   const verifySrc = sliceBetween(appSrc, 'function streamVerifyPalm(', '/* Wallet identification');
-  check('ORDER detector failure is judged before the spoof exit in the verify loop',
+  check('ORDER detector failure is judged before the spoof exit in the verify loop (v100 re-pin, Chairman\'s order 2026-11-30 01:20: the spoof exit now also requires a four-frame evidence base — the ordering this check pins is unchanged)',
     (function () {
       const loopSrc = sliceBetween(verifySrc, 'function loop() {', 'return loop();');
       const det = loopSrc.indexOf('if (detFails >= 3)');
-      const spoof = loopSrc.indexOf('if (sp.spoof) return spoofOut(sp);');
+      const spoof = loopSrc.indexOf('if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);');
       return det !== -1 && spoof !== -1 && det < spoof;
     })());
   check('ORDER the frame cap excludes detector-failed frames',

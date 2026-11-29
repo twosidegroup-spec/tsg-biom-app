@@ -108,11 +108,11 @@ check('DESIGN G-1: pill + Hand/Light/Steady indicators exist on all four scan su
       html.indexOf('id="' + p + 'IndSteady"') !== -1 && html.indexOf('id="' + p + 'ScanPillText"') !== -1;
   }) && appSrc.indexOf('function makeScanIndicators(prefix)') !== -1 &&
   appSrc.indexOf('enrolInds.update') !== -1 && appSrc.indexOf('termInds.update') !== -1 && appSrc.indexOf('topupInds.update') !== -1);
-check('DESIGN M-1: motion tokens exist and progress bars move by transform, never width (values re-pinned to the Omar craft rhythm 240/280ms, 2026-11-29)',
+check('DESIGN M-1: motion tokens exist and progress bars move by transform, never width (values re-pinned to the Omar craft rhythm 240/280ms, 2026-11-29; v100 re-pin, Chairman\'s layout ruling 2026-11-30 01:36: the enrol progress bar itself is replaced by the labelled step segments — class-toggled fills, no width animation anywhere in the step header)',
   css.indexOf('--dur-state:240ms') !== -1 && css.indexOf('--dur-page:280ms') !== -1 &&
   css.indexOf('transform:scaleX(.3333)') !== -1 &&
-  appSrc.indexOf("$('enrollProgressBar').style.transform") !== -1 &&
-  appSrc.indexOf("$('enrollProgressBar').style.width") === -1);
+  appSrc.indexOf("$('enrollProgressBar')") === -1 &&
+  appSrc.indexOf('querySelectorAll(\'.estep\')') !== -1);
 check('DESIGN M-1: no CSS transition animates a layout property (transform/opacity/colour only)',
   (function () {
     const decls = css.match(/transition:[^;}]+/g) || [];
