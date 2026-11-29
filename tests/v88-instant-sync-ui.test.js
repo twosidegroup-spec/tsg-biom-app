@@ -223,8 +223,18 @@ async function main() {
       ind.text);
   }
   check('INDICATOR the persistent indicator element ships on the app surfaces with its text span',
-    htmlSrc.indexOf('id="syncIndicator"') !== -1 && htmlSrc.indexOf('id="syncIndicatorText"') !== -1 &&
-    appSrc.indexOf('Sync.indicator()') !== -1);
+    /* v99 PIN CHANGE (named openly): the Chairman ordered
+       sync fully automatic and invisible to customers
+       (2026-11-30 00:24) — the customer-facing indicator
+       element is REMOVED from the app (it alarmed brand-new
+       users on the pre-entry screen with "sync needs
+       attention" text), and no app code renders a sync state
+       to customers any more. The engine's indicator() itself
+       is unchanged and remains pinned by §4 above; the
+       owner's truth lives in the owner-only settings card
+       status line and the dashboard. */
+    htmlSrc.indexOf('id="syncIndicator"') === -1 && htmlSrc.indexOf('id="syncIndicatorText"') === -1 &&
+    appSrc.indexOf('Sync.indicator()') === -1);
 
   /* ---- 5. Phase 3 UI pins ------------------------------------- */
   check('TOKENS the §K token layer ships (blue ramp, neutrals, semantics, focus, fonts — FRESH-DESIGN RE-PIN 2026-11-29: --k-blue-600 takes the fresh ramp value #1d6cb0)',

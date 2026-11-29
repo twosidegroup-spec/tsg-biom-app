@@ -77,11 +77,12 @@
 </nav>
 
 <main>
-  <!-- v88: the persistent sync indicator — plain-words sync state
-       (Synced / N pending / Offline / stopped + next step) visible
-       on every surface where records are created. Text is set by
-       renderSyncStatus from the sync engine's indicator(). -->
-  <div id="syncIndicator" class="sync-indicator kind-pending" role="status" aria-live="polite" aria-label="Sync status"><span class="sync-dot" aria-hidden="true"></span><span id="syncIndicatorText">Checking sync…</span></div>
+  <!-- v99 (Chairman's order, 2026-11-30 00:24): NO sync indicator
+       anywhere in the customer app. Sync is fully automatic and
+       self-healing; a customer must never see sync as a thing to
+       manage or worry about. The v88 persistent indicator that
+       stood here (visible from the pre-entry screen onward) is
+       removed. -->
   <!-- ROLE CHOICE (v67; recomposed on the Chairman's verdict,
        2026-11-29 12:04 — a centred welcome: brand mark, one short
        line, two large glass choice tiles; no hero panel, no prose) -->
@@ -686,8 +687,7 @@
         <h2 class="enroll-side-title">How it works</h2>
         <div class="scanprep enroll-side-lines">
           <p><span class="enroll-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/></svg></span><span><b>Good light.</b> Face a light so your palm is clearly lit — most failed scans are lighting, not the palm.</span></p>
-          <p><span class="enroll-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></span><span><b>Whole palm in the frame,</b> at a natural distance. There is nothing to line up: the app finds the hand by itself.</span></p>
-          <p><span class="enroll-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6.5 9.5 17 4 11.5"/></svg></span><span><b>Hold steady, then tap Scan Palm.</b> One short burst banks your palm — a photo or a screen is never accepted.</span></p>
+          <!-- v98 (Chairman's order, 2026-11-29 23:50): the two positioning instruction lines that stood over the camera step are removed — the same sentence family he ordered out of the camera block. The light line stays: it is the one preparation fact that decides most scans. -->
         </div>
       </aside>
       <div class="enroll-main">
@@ -741,14 +741,13 @@
       <h2>Step 2 — Palm scan (real palmprint)</h2>
       <div class="scanprep">
         <p><b>Good light.</b> Face a light so your palm is clearly lit — most failed scans are lighting, not the palm.</p>
-        <p><b>Whole palm in the frame,</b> at a natural distance. There is nothing to line up: the app finds the hand by itself.</p>
-        <p><b>Hold steady, then tap Scan Palm.</b> One short burst banks your palm — a photo or a screen is never accepted.</p>
+        <!-- v98: the positioning instruction lines are removed from the camera step (Chairman's order, 2026-11-29 23:50) — see the sidebar note. -->
       </div>
 
       <p class="sub">Your palm is stored as a <b>palm code, sealed (encrypted) under this device's Biom Vault key — never a photo</b>. The code is kept on this device and in the secure TSG Biom vault, so your registration stays backed up.</p>
       <details class="copyfold">
         <summary>How the palm scan works, in full</summary>
-        <p class="sub">The camera stays off until you tap <b>Start Camera</b> — nothing is captured until you tap <b>Register my palm</b>. Then position your open hand in the frame, anywhere in view, at a natural distance — there is nothing to line up: the app finds the hand by itself. On the Scan tap, the app watches live, and the moment a sharp open palm is seen, a single 900&nbsp;ms capture burst runs, and the app banks the three sharpest time-spaced templates from it. Liveness is checked across the burst: a real hand drifts naturally by a tiny amount and its landmarks carry real depth variance — a photo or a screen cannot, so a single photo is never accepted. A palm pressed right against the lens cannot be read, so keep a natural distance. The palm square is cut out and aligned from the hand landmarks, and an <b>EDCC palmprint encoder</b> reads the palm's own print pattern — the templates are stored bit-packed on this device. Labelled honestly: this is <b>Palm — Palmprint</b>, the print-pattern method real palmprint systems use. Palm-vein scanning needs infrared hardware, which a normal camera does not have — we do not fake it.</p>
+        <p class="sub">The camera stays off until you tap <b>Start Camera</b> — nothing is captured until you tap <b>Register my palm</b>. The app finds the hand by itself — there is nothing to line up. On the Scan tap, the app watches live, and the moment a sharp open palm is seen, a single 900&nbsp;ms capture burst runs, and the app banks the three sharpest time-spaced templates from it. Liveness is checked across the burst: a real hand drifts naturally by a tiny amount and its landmarks carry real depth variance — a photo or a screen cannot, so a single photo is never accepted. A palm pressed right against the lens cannot be read. The palm square is cut out and aligned from the hand landmarks, and an <b>EDCC palmprint encoder</b> reads the palm's own print pattern — the templates are stored bit-packed on this device. Labelled honestly: this is <b>Palm — Palmprint</b>, the print-pattern method real palmprint systems use. Palm-vein scanning needs infrared hardware, which a normal camera does not have — we do not fake it.</p>
       </details>
       <div class="camtoggle" data-cam-toggle="enrollPalm" role="group" aria-label="Palm camera choice">
         <button type="button" data-facing="user" class="on">Front camera</button>

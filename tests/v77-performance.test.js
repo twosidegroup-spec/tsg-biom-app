@@ -92,9 +92,17 @@ check('FREEZE the v75 boot mechanics survive (splash hold, 6 s bound, watchdog)'
 const bootChain = appSrc.slice(appSrc.indexOf('DB.open().then(function () { return Vault.init(); })'), appSrc.indexOf("catch(function () { dropBootSplash(); }); // v75"));
 check('BOOT the boot chain is extractable', bootChain.length > 500);
 check('BOOT routing and splash drop precede the sync flush; flush still precedes pull', (function () {
+  /* v99 PIN CHANGE (named openly): the boot chain now calls
+     Sync.revive() — the self-healing flush (clears penalty
+     latches, then flushes) — instead of a bare Sync.flush(),
+     per the Chairman's fully-automatic-sync order
+     (2026-11-30 00:24): a latched outbox must heal on app
+     open with no user action. The ordering this check exists
+     for (routing + splash first, flush before pull) is
+     unchanged. */
   const iFace = bootChain.indexOf('applyInitialFace()');
   const iDrop = bootChain.indexOf('dropBootSplash(); })');
-  const iFlush = bootChain.indexOf('Sync.flush()');
+  const iFlush = bootChain.indexOf('Sync.revive()');
   const iPull = bootChain.indexOf('Sync.pull()');
   return iFace !== -1 && iDrop !== -1 && iFlush !== -1 && iPull !== -1 && iFace < iFlush && iDrop < iFlush && iFlush < iPull;
 })());

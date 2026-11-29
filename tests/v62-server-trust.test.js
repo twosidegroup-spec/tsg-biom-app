@@ -214,6 +214,43 @@ async function engineTests() {
   check('REVOKED testConnection also reports the revocation honestly',
     tc.ok === false && tc.message.indexOf('revoked') !== -1, tc.message);
 
+  /* v99 (Part E — the Chairman's order, 2026-11-30 00:07):
+     the profile ownership refusal is NOT a revocation. The
+     API's plain 403 {error:'bank belongs to another device'}
+     (the tombstone re-enrolment refusal that froze his phone
+     on 2026-11-29) must latch its OWN state, keep the item
+     queued, stop further attempts exactly like a revocation —
+     and never wear the revoked words on any surface. */
+  let ownCalls = 0;
+  m = makeEngine({
+    prefs: { deviceId: 'dev-own', deviceSecret: 'secret-own', deviceKey: '' },
+    fetchFn: function () { ownCalls++; return Promise.resolve(jsonRes(403, { error: 'bank belongs to another device' })); }
+  });
+  m.engine.noteScan({ kind: 'verify', result: 'Verified' });
+  await tick();
+  await m.engine.flush();
+  await m.engine.flush();
+  check('OWNERSHIP a bank-ownership 403 latches bankOwnedElsewhere (NOT revoked) and stops further attempts, item still queued',
+    m.engine.state().bankOwnedElsewhere === true && m.engine.state().revoked === false && ownCalls === 1 && m.engine.state().queued === 1);
+  check('OWNERSHIP the status line names the bank ownership, never a revocation',
+    m.engine.statusText().indexOf('another device') !== -1 && m.engine.statusText().indexOf('has been revoked') === -1, m.engine.statusText());
+  check('OWNERSHIP the indicator names the bank ownership state',
+    m.engine.indicator().text.indexOf('belongs to another device') !== -1, m.engine.indicator().text);
+  const tcOwn = await m.engine.testConnection();
+  check('OWNERSHIP testConnection reports the ownership refusal in its own words',
+    tcOwn.ok === false && tcOwn.message.indexOf('another device') !== -1, tcOwn.message);
+  /* v99 (Part G — the Chairman's order, 2026-11-30 00:24):
+     the latch SELF-HEALS — revive() (app open / foreground /
+     reconnect) clears it and retries with no user action; a
+     fresh refusal re-latches and the record stays queued. */
+  const callsBeforeRevive = ownCalls;
+  await m.engine.revive();
+  check('REVIVE revive retries a latched outbox with no user action and re-latches on a fresh refusal',
+    ownCalls === callsBeforeRevive + 1 && m.engine.state().bankOwnedElsewhere === true && m.engine.state().queued === 1);
+  m.engine.settingsChanged();
+  check('OWNERSHIP settingsChanged also clears the ownership latch',
+    m.engine.state().bankOwnedElsewhere === false);
+
   /* desync: one automatic re-registration, then the item lands */
   const desyncCalls = [];
   let desyncStage = 0;

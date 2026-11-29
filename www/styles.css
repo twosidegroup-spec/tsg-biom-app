@@ -411,6 +411,23 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
    card around it is glass; the stage itself never is. */
 .camwrap{position:relative;border-radius:20px;overflow:hidden;background:#0b1a26;aspect-ratio:4/4.3;
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+/* v98 (Strengthen lag — the Chairman's report, 2026-11-29
+   23:52): while a capture stream is live (body.scan-live, set
+   by the stream functions in app.js for exactly the stream's
+   span), the glass chrome drops its backdrop-filter. The
+   sticky topbar, the fixed bottom nav and the scan card
+   otherwise re-blur their backdrop on every composited camera
+   frame — a per-frame GPU tax riding on the frame analysis,
+   worst on the Strengthen page's four guided captures. For
+   the same span the backgrounds switch to the more opaque
+   in-palette surface token, so the chrome still reads as a
+   solid frosted bar (just unblurred); the full liquid-glass
+   blur returns the moment the capture settles. The camera
+   surface itself was already solid (#0b1a26) and is
+   untouched, as is every ordinary page. */
+body.scan-live .topbar,body.scan-live .nav,body.scan-live .card,body.scan-live .balcard,body.scan-live .qa-grid,body.scan-live .ownerbar,body.scan-live .choicetile,body.scan-live .bigaction{
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+body.scan-live .topbar,body.scan-live .nav,body.scan-live .card{background:var(--surface)}
 /* v97 (Chairman's order, 2026-11-29): the camera block was too
    small — the hand did not fit or focus properly inside it.
    The stage is taller (aspect 4/4.3, was 4/3.4) and the palm

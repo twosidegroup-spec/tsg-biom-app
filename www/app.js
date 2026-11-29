@@ -956,7 +956,13 @@
        flush continues for everyone else, and a separate
        "blocked" latch engages only for this device's own
        Biom ID (the ownBiomId dep; the pull learns and clears
-       it from the person's own summary row too). A 429 backs
+       it from the person's own summary row too) — and EXCEPT
+       the profile ownership refusal (v99, Chairman's order
+       2026-11-30): a 403 whose body is {error:'bank belongs
+       to another device'} latches "bankOwnedElsewhere", its
+       own state with its own words, NEVER "revoked"; the
+       outbox halts on it exactly as on a revocation, until
+       the refusal is resolved. A 429 backs
        off honouring Retry-After and never latches, and the settings card's
        Test connection button reads /api/devices/me and says in
        plain words what the server answered. */
@@ -970,6 +976,21 @@
     var flushing = false;
     var keyRejected = false;
     var revoked = false;     // v62: the server has revoked (blacklisted) this device
+    /* v99 (Chairman's order, 2026-11-30 00:07): the profile
+       ownership refusal is its OWN latch, never "revoked". The
+       API answers a profile write for a bank owned by another
+       device with a plain 403 {error:'bank belongs to another
+       device'} — until now every plain 403 latched "device
+       revoked", so a re-registration over a tombstoned bank
+       (his 2026-11-29 23:50 registration reusing TSG-BIO-2841)
+       showed "This device was revoked" and stopped sync even
+       though no device had been revoked. The latch behaves
+       exactly like revoked (the outbox halts until the refusal
+       is resolved) — only the classification and the words
+       differ, and the revoked wording is now reachable ONLY
+       from a genuine server revocation. */
+    var bankOwnedElsewhere = false;
+    function isOwnershipRefusal(body) { return !!(body && body.error === 'bank belongs to another device'); }
     var blocked = false;     // v78: the server has blocked this device's OWN account (its Biom ID is blockedBiomId)
     var blockedBiomId = '';
     /* v89: the block's story for the OWN account — reason, time and
@@ -1127,7 +1148,7 @@
        The 429 and not-registered paths keep their own
        server-directed delays and do not consume backoff steps. */
     function scheduleBackoff() {
-      if (keyRejected || revoked || seqDesync) return;
+      if (keyRejected || revoked || bankOwnedElsewhere || seqDesync) return;
       var delay = Math.min(5 * Math.pow(2, retryAttempt), 300);
       retryAttempt++;
       scheduleRetry(delay);
@@ -1373,7 +1394,7 @@
       if (ix !== -1) queue.splice(ix, 1);
     }
     function flush() {
-      if (flushing || keyRejected || revoked || seqDesync || !active()) return Promise.resolve(state());
+      if (flushing || keyRejected || revoked || bankOwnedElsewhere || seqDesync || !active()) return Promise.resolve(state());
       flushing = true;
       return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
         var p = prefs();
@@ -1534,8 +1555,13 @@
             continue;
           }
           if (res && res.status === 403) {
-            revoked = true;
-            lastError = 'device revoked';
+            /* v99: the ownership refusal is classified FIRST —
+               it is not a revocation and must never wear the
+               revoked words. The flush still halts here with
+               the item queued, exactly as on a revocation;
+               only the latch and the wording differ. */
+            if (isOwnershipRefusal(errBody)) { bankOwnedElsewhere = true; lastError = 'bank belongs to another device'; }
+            else { revoked = true; lastError = 'device revoked'; }
             break;
           }
           if (res && res.status === 401) {
@@ -1569,7 +1595,7 @@
            event. The latch guard mirrors flush()'s own entry. */
         if (flushAgain) {
           flushAgain = false;
-          if (queue && queue.length && !keyRejected && !revoked && !seqDesync && active()) return flush();
+          if (queue && queue.length && !keyRejected && !revoked && !bankOwnedElsewhere && !seqDesync && active()) return flush();
         }
         return state();
       }).catch(function () {
@@ -1585,8 +1611,32 @@
        visibilitychange (visible again): regaining connectivity
        also resets the backoff ladder, because the failure that
        built it is the one that just ended. */
-    function onOnline() { retryAttempt = 0; return flush(); }
-    function onVisible() { return flush(); }
+    /* v99 (FULLY AUTOMATIC SYNC — the Chairman's order,
+       2026-11-30 00:24): revive() is the self-heal entry point.
+       It clears the penalty latches and the backoff ladder,
+       then flushes. The wiring calls it on app open, on
+       foreground and on reconnect (via onVisible/onOnline and
+       the boot chain), so a latched outbox heals itself with
+       NO user action: tonight's incident latch (the ownership
+       403, Part E) clears on the next app open now that the
+       server accepts the tombstone re-enrolment, and the
+       queued records land silently. If the server still
+       refuses, the flush re-latches on the fresh refusal and
+       the records stay queued — never dropped, never shown to
+       the customer (Part G: no customer sync UI exists). Plain
+       flush() keeps the v62 latch semantics exactly (a latched
+       flush is a no-op); revive is the deliberate retry. */
+    function revive() {
+      keyRejected = false;
+      revoked = false;
+      bankOwnedElsewhere = false;
+      seqDesync = false;
+      retryAttempt = 0;
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      return flush();
+    }
+    function onOnline() { return revive(); }
+    function onVisible() { return revive(); }
 
     /* B7 pull: read the counts-only summary and apply server
        tombstones newer than the version this device knows —
@@ -1626,7 +1676,8 @@
           try { pullOwn = deps.ownBiomId ? deps.ownBiomId() : null; } catch (e) {}
           if (pullErr && pullErr.blocked === true && (!deps.ownBiomId || pullOwn === (pullErr.biomId || ''))) {
             blocked = true; blockedBiomId = pullErr.biomId || pullOwn || '';
-          } else { revoked = true; }
+          } else if (isOwnershipRefusal(pullErr)) { bankOwnedElsewhere = true; /* v99: never a revocation */ }
+          else { revoked = true; }
           deps.onStatus(); return state();
         }
         if (!res || res.status !== 200) return state();
@@ -1786,6 +1837,13 @@
             deps.onStatus();
             return { ok: false, message: 'This account has been blocked on the server. Scans, payments and sync for this account are stopped until an admin unblocks it.' };
           }
+          if (isOwnershipRefusal(j403)) {
+            /* v99: the ownership refusal on the /me path too —
+               its own latch and its own words, never revoked. */
+            bankOwnedElsewhere = true;
+            deps.onStatus();
+            return { ok: false, message: 'The server holds this palm bank under another device — this device has NOT been revoked. Sync is stopped until the bank ownership is resolved; then Save settings here and tap Sync now.' };
+          }
           revoked = true;
           deps.onStatus();
           return { ok: false, message: 'This device has been revoked on the server. Sync is stopped until the server admin un-revokes it, or you register again with the shared key.' };
@@ -1799,7 +1857,7 @@
       return {
         on: !!prefs().on, configured: configured(),
         queued: queue ? queue.length : 0,
-        keyRejected: keyRejected, revoked: revoked, seqDesync: seqDesync,
+        keyRejected: keyRejected, revoked: revoked, bankOwnedElsewhere: bankOwnedElsewhere, seqDesync: seqDesync,
         blocked: blocked, blockedBiomId: blockedBiomId,
         /* v89: the own block's story, for the wallet banner. */
         blockedReason: blockedReason, blockedTs: blockedTs, blockedBy: blockedBy,
@@ -1825,6 +1883,7 @@
       if (!p.on) return { kind: 'off', text: 'Sync off', next: '' };
       if (!(p.endpoint && hasCred(p))) return { kind: 'setup', text: 'Sync needs setup', next: 'Open Scan Sync settings and add the server endpoint and device key.' };
       if (blocked) return { kind: 'blocked', text: 'Sync stopped — this account is blocked', next: 'An admin must unblock this account before its records can sync.' };
+      if (bankOwnedElsewhere) return { kind: 'error', text: 'Sync stopped — this palm bank belongs to another device', next: 'This device has NOT been revoked. Once the bank ownership is resolved on the server, Save settings in Scan Sync, then tap Sync now.' };
       if (revoked) return { kind: 'error', text: 'Sync stopped — this device was revoked', next: 'Ask the server admin to un-revoke this device, or register again in Scan Sync settings.' };
       if (keyRejected) return { kind: 'error', text: 'Sync stopped — the server rejected this device key', next: 'Check the device key in Scan Sync settings, then Save settings.' };
       if (seqDesync) return { kind: 'error', text: 'Sync stopped — this device needs re-registering', next: 'Save settings in Scan Sync, then tap Sync now.' };
@@ -1841,6 +1900,7 @@
       if (!s.on) return 'Off';
       if (!s.configured) return 'On — endpoint URL and device key needed';
       if (s.blocked) return 'This account has been blocked — the server refuses its scans, profile updates and payments, and sync for this account is stopped, until an admin unblocks it';
+      if (s.bankOwnedElsewhere) return 'Sync stopped — the server holds this palm bank under another device. This device has NOT been revoked; once the bank ownership is resolved, Save settings in Scan Sync, then tap Sync now';
       if (s.revoked) return 'This device has been revoked on the server — sync is stopped until the server admin un-revokes it or this device registers again';
       if (s.keyRejected) return 'Key rejected by the server — check the device key, then Save settings';
       if (s.seqDesync) return 'This device needs re-registering — its signing sequence is out of step. Save settings, then tap Sync now';
@@ -1850,18 +1910,20 @@
     function settingsChanged() {
       keyRejected = false;
       revoked = false;
+      bankOwnedElsewhere = false; // v99: a settings Save is the resolve-and-retry step for the ownership latch too (his restore path)
       seqDesync = false;
       retryAttempt = 0; // v88: a settings save is a fresh start for the backoff ladder too
       blocked = false;
       blockedBiomId = '';
       blockedReason = null; blockedTs = null; blockedBy = null;
-      if (lastError === 'key rejected' || lastError === 'device revoked' || lastError === 'signing sequence out of step' || lastError === 'account blocked') lastError = '';
+      if (lastError === 'key rejected' || lastError === 'device revoked' || lastError === 'bank belongs to another device' || lastError === 'signing sequence out of step' || lastError === 'account blocked') lastError = '';
       deps.onStatus();
     }
     function reset() {
       queue = [];
       keyRejected = false;
       revoked = false;
+      bankOwnedElsewhere = false; // v99
       seqDesync = false;
       blocked = false;
       blockedBiomId = '';
@@ -1888,7 +1950,7 @@
       queueTombstones: queueTombstones, purgeProfile: purgeProfile, pendingItems: pendingItems,
       testConnection: testConnection,
       scheduleFlush: scheduleFlush, state: state, statusText: statusText,
-      indicator: indicator, onOnline: onOnline, onVisible: onVisible,
+      indicator: indicator, onOnline: onOnline, onVisible: onVisible, revive: revive,
       settingsChanged: settingsChanged, reset: reset, ensureLoaded: ensureLoaded,
       isBlocked: isBlocked,
       blockedInfo: blockedInfo,
@@ -2498,22 +2560,22 @@
     } catch (e) { return false; }
   }
   function renderSyncStatus() {
+    /* v99 (FULLY AUTOMATIC SYNC — the Chairman's order,
+       2026-11-30 00:24): the persistent customer-facing sync
+       indicator is GONE. Sync is fully automatic (instant push
+       on every record, self-healing retries, revive on open /
+       foreground / reconnect), and no customer ever sees a
+       sync state, a pending count, a stopped latch or a next
+       step again — the v88 indicator alarmed brand-new users
+       on the pre-entry screen with text like "Sync needs
+       attention — device not registered yet". The only status
+       line left is inside the owner-only Scan Sync card
+       (display:none in customer mode), where the owner reads
+       the engine's honest state; owner-side truth also lives
+       in the dashboard. The engine's indicator()/statusText()
+       are unchanged — only the customer rendering is removed. */
     var el = $('syncStatus');
     if (el) el.textContent = Sync.statusText();
-    /* v88: the persistent sync indicator (Phase 0 gaps 4 + 6) —
-       the same honest state, in plain words, on every surface
-       where records are created, not only in owner Settings.
-       The kind drives colour; the word is always present, so
-       no state is colour-only. A latched stop also shows its
-       next step. */
-    var ind = $('syncIndicator');
-    if (ind && typeof Sync.indicator === 'function') {
-      var st = Sync.indicator();
-      ind.className = 'sync-indicator kind-' + st.kind;
-      var txt = $('syncIndicatorText');
-      if (txt) txt.textContent = st.text + (st.next ? ' ' + st.next : '');
-      ind.setAttribute('aria-label', 'Sync status: ' + st.text);
-    }
   }
   function fillSyncSettings() {
     if ($('syncEndpoint')) $('syncEndpoint').value = syncPrefGet('biomSyncEndpoint') || SYNC_DEFAULT_ENDPOINT;
@@ -4849,7 +4911,21 @@
      for a paint between frames — performance only; every gate,
      threshold and selection rule above is unchanged (the full
      measurement story is at the pacing note inside the stream). */
+  /* v98 (Strengthen lag — the Chairman's report, 2026-11-29
+     23:52): while any capture stream is live the page carries
+     body.scan-live, and the stylesheet drops backdrop-filter
+     from the glass chrome for exactly that span (styles.css).
+     The sticky topbar, the fixed bottom nav and the scan
+     card itself otherwise re-blur their backdrop on every
+     composited camera frame — pure GPU cost riding on top of
+     the frame analysis, felt most on the Strengthen page's
+     four guided captures. The streams' promises always
+     settle, so the class is added at stream start and removed
+     on settlement, on every exit path. */
+  function markScanLive() { try { document.body.classList.add('scan-live'); } catch (e) {} }
+  function clearScanLive() { try { document.body.classList.remove('scan-live'); } catch (e) {} }
   function streamEnrolPalm(video, statusEl, sequence, swapCamera, control) {
+    markScanLive();
     var t0 = Date.now();
     var tracker = makeSpoofTracker();
     var deadline = t0 + 180000;
@@ -4901,7 +4977,20 @@
     }
     function yieldToUi() { return waitMs(0); }
     function showHint() {
-      if (statusEl && lastHint !== shownHint) { shownHint = lastHint; statusEl.textContent = lastHint; }
+      /* v98 (Chairman's order, 2026-11-29 23:50 — "the line
+         from the camera iframe hasn't been removed"): the
+         watch's guidance hints are NO LONGER written into the
+         camera block. The 22:21 fix cleared the armed status,
+         but this path kept writing the positioning lines
+         ('Show open palm', the framing sentences, the quality
+         gate's hints) into the block for the whole watch —
+         the line he kept seeing. The block now carries state
+         only. lastHint is still tracked exactly as before: it
+         rides the stream result and is quoted in the outcome
+         message BELOW the block when a capture times out, so
+         no guidance information is lost — it just never sits
+         inside the camera frame. */
+      if (lastHint !== shownHint) { shownHint = lastHint; }
     }
 
     function setRing(pct) {
@@ -5120,7 +5209,7 @@
       if (extra) Object.keys(extra).forEach(function (k) { base[k] = extra[k]; });
       return base;
     }
-    return watch().then(function (w) {
+    var streamDone = watch().then(function (w) {
       if (w === 'stopped') { var o = out(); o.stopped = true; return o; }
       if (w === 'spoof') return out();
       if (w === 'detector') return out({ detectorFailed: true });
@@ -5135,6 +5224,8 @@
         return out({ results: a.results, burst: { frames: a.results.length, liveness: lv } });
       });
     });
+    streamDone.then(clearScanLive, clearScanLive); // v98: scan-live ends with the stream, on every path
+    return streamDone;
   }
 
   /* Field Test Mode's exhaustive-shift toggle (v45, spec section
@@ -5195,6 +5286,7 @@
   var DETECTOR_FAIL_ARM_MSG = 'The hand detector could not run on this device, so the scanner cannot start yet. This usually means the detector files have not loaded — check the connection, wait a few seconds, then tap Start Camera to try again.';
 
   function streamVerifyPalm(video, statusEl, person, people, swapCamera, fieldRec, control, opts) {
+    markScanLive(); // v98: body.scan-live for the stream's span (see streamEnrolPalm)
     var t0 = Date.now();
     var tracker = makeSpoofTracker();
     var frames = [];
@@ -5607,12 +5699,24 @@
       // either (its neural score is forced to "no evidence").
       var probeHand = scanHand();
       var gated = B.handGateBlocks(probeHand, profileHand);
-      return Match.verifyRois(person.palmProfile, liveRois, { exhaustive: fieldExhaustiveOn(), probeHand: probeHand }).then(function (res) {
+      /* v99 (fast rejection, tail half): the collected-set
+         EDCC judgement and the PalmNet score over the same
+         ROIs are independent — they now run CONCURRENTLY
+         (they ran in sequence before v99), and so do the two
+         impostor-top computations below. Every value, and so
+         every verdict and record, is exactly the sequential
+         chain's; only the verdict tail's wall-clock cost
+         changes — the same restructure verifiedOut took in
+         v67, applied to the reject tail. */
+      var edccSetP = Match.verifyRois(person.palmProfile, liveRois, { exhaustive: fieldExhaustiveOn(), probeHand: probeHand });
+      var neuralSetP = gated ? Promise.resolve(null) : neuralScoreForRois(liveRois);
+      return Promise.all([edccSetP, neuralSetP]).then(function (bothSet) {
+        var res = bothSet[0], nScore = bothSet[1];
         // v47: the exact collected-set judgement is FUSED — the
         // EDCC result at its 0.32 bar OR the PalmNet cosine over
         // the same ROIs at its threshold (null when the neural
         // path has no evidence, which leaves res untouched).
-        return (gated ? Promise.resolve(null) : neuralScoreForRois(liveRois)).then(function (nScore) {
+        {
           var fused = B.fusePalmVerifyResults(res, nScore);
           /* v80 Seat 1 fix: the impostor tops are computed only
              on the paths that consume them — every denied
@@ -5622,11 +5726,11 @@
              maxima, exactly as in v79. */
           var topsNeeded = !(fused.verified && lv.pass) || strictMoney;
           var impTopP = topsNeeded ? impostorTopFor(liveRois, probeHand) : Promise.resolve(null);
-          return impTopP.then(function (impTop) {
+          var nImpTopP = topsNeeded ? neuralImpostorTopFor(liveRois, probeHand) : Promise.resolve(null);
+          return Promise.all([impTopP, nImpTopP]).then(function (tops) {
+            var impTop = tops[0], nImpTop = tops[1];
             var impMax = impTop ? impTop.score : null;
-            var nImpTopP = topsNeeded ? neuralImpostorTopFor(liveRois, probeHand) : Promise.resolve(null);
-            return nImpTopP.then(function (nImpTop) {
-              var nImpMax = nImpTop ? nImpTop.score : null;
+            var nImpMax = nImpTop ? nImpTop.score : null;
               if (fused.verified && lv.pass) {
                 if (strictMoney) {
                   // v49: the collected-set judgement matched (the
@@ -5679,8 +5783,7 @@
               var measured = 'Palmprint similarity ' + (typeof fused.similarity === 'number' ? fused.similarity.toFixed(3) : 'n/a') + ' (threshold ' + B.PALMPRINT_THRESHOLD + ', 1-snap packed match: ' + liveRois.length + ' live frames\' bit-packed templates scored by the 5-shift popcount matcher against ' + person.palmProfile.codes.length + ' enrolled packed templates), passive liveness ' + lv.verdict + ', Show & Pay streaming scan.' + neuralMeasuredStr(fused) + handEvidenceStr(probeHand) + ' Scan latency: ' + (Date.now() - t0) + ' ms.' + shiftLogStr(fused) + ' Diagnostics: ' + analysed + ' frames scanned, ' + coded + ' with a readable code, best single-frame score ' + (matchState.best !== null ? matchState.best.toFixed(3) : 'n/a') + (bestNeural !== null ? ', best PalmNet cosine ' + bestNeural.toFixed(3) : '') + '.' + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr();
               return finish({ r: out, measured: measured, latencyMs: Date.now() - t0, diag: rejDiag });
             });
-          });
-        });
+          }
       });
     }
     /* Apply one frame's match result, in capture order (v37:
@@ -5886,6 +5989,29 @@
       // budget while contributing no pose evidence at all.
       if (lv.verdict === 'static' && handFrames >= 6) return livenessFailOut(lv);
       if (lv.verdict === 'erratic') return livenessFailOut(lv);
+      /* v99 (FAST REJECTION — the Chairman's order, 2026-11-30
+         00:26: "the wrong one must also be rejected fast"): an
+         unknown palm no longer grinds the full 24-frame budget.
+         When ten frames have produced readable codes and every
+         one scored NOWHERE NEAR either bar (best EDCC under
+         0.20 against the 0.32 bar; best PalmNet cosine under
+         0.40 against the 0.5895 bar, wherever the neural path
+         can speak at all), the evidence is conclusive by the
+         Chairman's criterion and the scan ends through
+         finalOut — the canonical collected-set judgement over
+         the frames already analysed, yielding exactly the
+         verdict, record and diagnosis the full grind yields
+         from this evidence. No check is skipped and no bar
+         moves: what is skipped is only the remaining frames.
+         A latched win blocks the exit (!win), so the strict
+         money two-frame rule and every matched path run
+         exactly as before; an unmatched money scan's honest
+         verdict is the plain reject either way. Field Test
+         Mode's exhaustive judgement disables the exit. */
+      if (!win && !fieldExhaustiveOn() && coded >= 10 && matchState.best !== null && matchState.best < 0.20 &&
+          (neuralBanked === null || PalmNet.state !== 'ready' || (bestNeural !== null && bestNeural < 0.40))) {
+        return finalOut(false);
+      }
       // v69: the frame cap counts frames the detector actually
       // judged (analysed minus detector-failed) — a detector
       // warm-up stretch at the top of a scan no longer spends
@@ -5932,11 +6058,19 @@
         // v43: the live guidance pill — one concise line mapped
         // from the quality signals this frame already produced.
         var guide = B.palmGuidance({ hasHand: seenHandNow, framing: lastHint, frameIssue: lastFrameIssue, openness: lastOpen, meanLuma: lastSampleB, glareFrac: lastGlare, sharpness: lastSharp, stable: false, facing: liveFacingMode() });
-        setStatus(guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show & Pay scanning — show an open hand to the camera.'));
+        /* v98 (Chairman's order, 2026-11-29): the no-hand
+           "show an open hand" line is not written into the
+           camera block — the block shows the scanning state
+           instead. palmGuidance itself (frozen engine) is
+           unchanged; only this display mapping is new. The
+           framing/light guidance still shows, as before. */
+        setStatus(guide === 'Show an open hand to the camera' ? 'Show & Pay scanning…' : (guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show & Pay scanning…')));
       }
       return step().then(loop);
     }
-    return loop();
+    var streamDone = loop();
+    streamDone.then(clearScanLive, clearScanLive); // v98
+    return streamDone;
   }
 
   /* Wallet identification (v42; v45 match rule): WHO is this
@@ -6132,13 +6266,20 @@
       // a cropped close-up's chirality is the misread the frame
       // rule keeps out of the gate.
       var probeHand = B.palmConsensusHand(frames.filter(function (f) { return f.frameComplete === true; }).map(function (f) { return f.hand; }));
-      return Match.verifyRoisMulti(candidates.map(function (p) { return p.palmProfile; }), liveRois, { exhaustive: fieldExhaustiveOn(), probeHand: probeHand }).then(function (results) {
+      /* v99 (fast rejection, tail half): the multi-profile EDCC
+         judgement and the PalmNet scores over the same ROIs are
+         independent — run them concurrently (sequential before
+         v99). Every value is the sequential chain's. */
+      var edccMultiP = Match.verifyRoisMulti(candidates.map(function (p) { return p.palmProfile; }), liveRois, { exhaustive: fieldExhaustiveOn(), probeHand: probeHand });
+      var neuralMultiP = neuralScoresForRois(liveRois, probeHand);
+      return Promise.all([edccMultiP, neuralMultiP]).then(function (bothMulti) {
+        var results = bothMulti[0], scoresById = bothMulti[1];
         // v47: fuse each candidate's exact result with its PalmNet
         // cosine over the same ROIs. A candidate verified by
         // EITHER system at its own bar wins over the EDCC-best
         // also-ran; with no neural evidence the fused list is the
         // EDCC list and the choice below is the v46 choice.
-        return neuralScoresForRois(liveRois, probeHand).then(function (scoresById) {
+        {
           var fusedList = (results || []).map(function (ro, i) {
             return B.fusePalmVerifyResults(ro, scoresById ? scoresById[candidates[i].id] : null);
           });
@@ -6190,7 +6331,7 @@
             diag: { edcc: best && typeof best.similarity === 'number' ? best.similarity : null, neural: bestNeuralAny, probeHand: probeHand, profileHand: null, handGate: excludedCount > 0, excludedCount: excludedCount,
               crossEdccId: bestPerson ? bestPerson.id : null, crossEdccScore: best && typeof best.similarity === 'number' ? best.similarity : null,
               crossNeuralId: bestNeuralPerson ? bestNeuralPerson.id : null, crossNeuralScore: bestNeuralAny } };
-        });
+        }
       });
     }
     function pushApplied(p, score, frameIdx) {
@@ -6334,6 +6475,22 @@
       if (strictMoney && !win && lv.pass && statusEl && candidates.some(function (p) { return moneyGate.verifiedFrames(p.id) === 1; })) setStatus('Palm matched — money authorisation needs the match confirmed on a second frame. Keep the palm there…');
       if (lv.verdict === 'static' && handFrames >= 6) return livenessFailOut(lv); // v73 (Seat 3 F4): hand-frames only, as in the verify stream — handless frames carry no pose evidence
       if (lv.verdict === 'erratic') return livenessFailOut(lv);
+      /* v99 (FAST REJECTION — the Chairman's order, 2026-11-30
+         00:26, as in the verify stream): after ten coded frames
+         with EVERY candidate's best EDCC under 0.20 (bar 0.32)
+         and every landed PalmNet cosine under 0.40 (bar
+         0.5895), the scan ends through finalOut — the canonical
+         collected-set judgement, verdict-identical from this
+         evidence; only the remaining frames are skipped. A
+         latched win blocks the exit; Field Test Mode's
+         exhaustive judgement disables it. */
+      if (!win && !fieldExhaustiveOn() && coded >= 10) {
+        var edccAllLow = candidates.every(function (p) { var st = states[p.id]; return st && typeof st.best === 'number' && st.best < 0.20; });
+        var neuralBestAny = null;
+        Object.keys(frameNeuralScores).forEach(function (k) { var sc = frameNeuralScores[k]; if (!sc) return; Object.keys(sc).forEach(function (pid) { var v = sc[pid]; if (typeof v === 'number' && (neuralBestAny === null || v > neuralBestAny)) neuralBestAny = v; }); });
+        var neuralAllLow = PalmNet.state !== 'ready' || (neuralBestAny !== null && neuralBestAny < 0.40);
+        if (edccAllLow && neuralAllLow) return finalOut(false);
+      }
       if (analysed >= MAXF || Date.now() > deadline) {
         if (prevMatch) {
           var prev = prevMatch; prevMatch = null;
@@ -6356,11 +6513,17 @@
         // v43: the live guidance pill — one concise line mapped
         // from the quality signals this frame already produced.
         var guide = B.palmGuidance({ hasHand: seenHandNow, framing: lastHint, frameIssue: lastFrameIssue, openness: lastOpen, meanLuma: lastSampleB, glareFrac: lastGlare, sharpness: lastSharp, stable: false, facing: liveFacingMode() });
-        setStatus(guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show an open hand to the camera.'));
+        /* v98: same display mapping as the verify stream — the
+           no-hand "show an open hand" line never enters the
+           camera block; the scanning state shows instead. */
+        setStatus(guide === 'Show an open hand to the camera' ? 'Scanning…' : (guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Scanning…')));
       }
       return step().then(loop);
     }
-    return loop();
+    markScanLive(); // v98: past the no-candidates early return — the stream actually starts here
+    var streamDone = loop();
+    streamDone.then(clearScanLive, clearScanLive); // v98
+    return streamDone;
   }
 
   var palmScanBusy = false;
@@ -6686,6 +6849,12 @@
       limitDaily: Number($('enLimitDaily').value) > 0 ? Number($('enLimitDaily').value) : null
     };
     setStep('palm');
+    /* v98: the palm step is the last dead time before the
+       capture — kick the (idempotent) pipeline start here too,
+       so the deep pre-warm is running at full intent while the
+       user reaches for Start Camera, not only from the
+       boot-idle slot and the view mount. */
+    try { Pipeline.start(); } catch (e) {}
     // Fresh design (Chairman's order, 2026-11-29): the palm
     // step opens with the camera OFF — the user turns it on
     // with Start Camera, and the guided capture begins only
@@ -6693,7 +6862,10 @@
     // unchanged). (v58–v96 opened the camera on entry; the
     // 2026-11-29 order retired that too.)
     $('palmCapture').disabled = true;
-    $('palmStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Register my palm.';
+    /* v98 (Chairman's order, 2026-11-29 23:50): the camera
+       block carries state only — no instruction line inside
+       it, in any state. The off state reads as the state. */
+    $('palmStatus').textContent = 'Camera is off.';
   });
 
   /* Palm enroll (v45): once a capture is started, the app
@@ -6902,10 +7074,32 @@
     enrolSession.enter();
     enrolInds.reset();
     setSurfacePill('e', 'Scanning');
-    scanTimerStart('e', 'Captured in '); // v74: the Scan Palm tap starts the capture — and its timer
-    // v67: no swap callback — enrolment watches on the chosen
-    // camera only (auto-swap deleted, Chairman's order).
-    streamEnrolPalm($('palmVideo'), $('palmStatus'), null, null, control).then(function (res) {
+    /* v98 (enrolment speed — the Chairman's 4.6 s report,
+       2026-11-29 23:50, against 2.1–2.6 s earlier the same
+       evening): the warm gate the other three scan starts
+       already had (v83) now guards enrolment too. The deep
+       pre-warm starts at boot-idle and again when the enrol
+       view opens, so it has the whole details step to settle —
+       but nothing WAITED for it here, so a fast or cold start
+       paid the leftover WASM/model/first-embed cost inside
+       the capture's first analysed frames, stretching the
+       watch before the burst could begin: the variance. Now
+       the stream starts when the pipeline reports warm, and
+       the timer starts at the gate exactly as on the other
+       surfaces (v74's span, honestly re-anchored), so the
+       measured capture time stays the capture itself. A
+       warm-up failure ends the attempt with the detector's
+       own wording and a background retry — fail-closed,
+       nothing stored. */
+    if (Pipeline.warmState() !== 'ready') $('palmStatus').textContent = 'Getting the scanner ready…';
+    Pipeline.whenWarm().then(function (warm) {
+      if (control.cancelled) { palmScanBusy = false; moneyCommitBusy = false; $('palmCapture').disabled = false; setSurfacePill('e', 'Ready'); $('palmStatus').textContent = ''; settleCaptureReload(); return; }
+      if (warm !== 'ready') { Pipeline.retryWarm(); palmScanBusy = false; moneyCommitBusy = false; $('palmCapture').disabled = false; setSurfacePill('e', 'Ready'); $('palmStatus').textContent = ''; $('palmMsg').innerHTML = '<div class="error">' + esc(DETECTOR_FAIL_MSG) + ' Nothing was stored.</div>'; Snd.buzz(); settleCaptureReload(); return; }
+      $('palmStatus').textContent = '';
+      scanTimerStart('e', 'Captured in '); // v74: the timer starts at the gate (v83 pattern; v98 for enrol)
+      // v67: no swap callback — enrolment watches on the chosen
+      // camera only (auto-swap deleted, Chairman's order).
+      streamEnrolPalm($('palmVideo'), $('palmStatus'), null, null, control).then(function (res) {
       palmScanBusy = false;
       scanTimerStop('e'); // v74: the capture outcome is known — freeze the capture time (banking continues below)
       setSurfacePill('e', 'Ready');
@@ -7109,6 +7303,7 @@
       $('palmMsg').innerHTML = '<div class="error">Palm capture failed: ' + esc(e && e.message ? e.message : e) + ' Nothing was stored.</div>';
       settleCaptureReload();
     });
+    }); // v98: closes the warm-gate continuation opened above
   }
   $('palmCapture').addEventListener('click', runPalmCapture);
   /* ---------------- Palm Loyalty (v86) -----------------------------------
@@ -8205,6 +8400,15 @@
   }
   function showWalletScan(ctx) {
     walletScanCtx = ctx;
+    /* v99 (entry speed — the Chairman's 2.0 s / 2.5 s entry
+       reports, 2026-11-30 00:23): the scan card opening is the
+       last dead time before an entry or money scan — start the
+       pipeline warm-up NOW, so the camera-arm and aim time the
+       user spends anyway is also warm time. startWalletCamera
+       already kicks again when the camera starts, and the
+       runner's v83 gate still waits for full warmth; this kick
+       only moves the start earlier. Idempotent, as everywhere. */
+    try { Pipeline.enterScanView(); } catch (e) {}
     walletSession.enter();
     resetScanIndicators();
     setScanPill('Ready');
@@ -8244,7 +8448,7 @@
        the scan itself still begins only on the Scan tap (the
        v58 manual-scan rule, unchanged). */
     $('wScanStart').disabled = false;
-    $('wScanStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Scan.';
+    $('wScanStatus').textContent = 'Camera is off.'; // v98: state only in the camera block (Chairman's order, 2026-11-29)
   }
   /* v79 (seat review): the single blocked test for every
      wallet camera/scan entry point — the card, Start Camera,
@@ -9826,7 +10030,7 @@
          opens with the camera OFF — Start Camera turns it on,
          Run Guided Capture starts the burst (v58 rule). */
       $('topCapture').disabled = true;
-      $('topStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Run Guided Capture.';
+      $('topStatus').textContent = 'Camera is off.'; // v98: state only in the camera block (Chairman's order, 2026-11-29)
     });
   }
   function startTopupCamera() {
@@ -9849,6 +10053,7 @@
     moneyCommitBusy = true; // v71: the bank writes land after the scan flags clear — hold the update reload until they settle
     $('topCapture').disabled = true;
     $('topMsg').innerHTML = '';
+    $('topStatus').textContent = ''; // v98: a previous capture's verdict never lingers in the block into the next watch (the watch no longer overwrites it)
     var control = { cancelled: false, onFrame: function (info) { var fr = topupSession.frame({ hasHand: info.hasHand, pose: info.pose }); topupInds.update(info, fr); } };
     topupControl = control;
     topupSession.enter();
@@ -11982,7 +12187,7 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
          layer's fetchFn. A background sync failure is swallowed
          here exactly as the flush's own status reporting already
          handles it; the next flush retries from the outbox. */
-      return Sync.flush().then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush
+      return Sync.revive().then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
     })
     .catch(function () { dropBootSplash(); }); // v75: fail-open — a boot error must never leave the splash up (the 6 s watchdog above is the second backstop)
 })();

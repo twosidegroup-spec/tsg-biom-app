@@ -153,9 +153,20 @@ check('ENROL the desktop form is one centred column — the fresh design drops t
   html.indexOf('class="enroll-main"') !== -1 && css.indexOf('.enroll-split{display:block}') !== -1 &&
   css.indexOf('.enroll-side{display:none}') !== -1 && css.indexOf('#page-enrol .enroll-main{max-width:680px;margin:0 auto}') !== -1);
 check('ENROL the side panel lines are the v64 layered copy, verbatim',
+  /* v98 PIN CHANGE (named openly): the Chairman ordered the
+     positioning instruction lines off the camera step
+     (2026-11-29 23:50 — the same sentence family he ordered
+     out of the camera block). The two lines ("Whole palm in
+     the frame…" / "Hold steady, then tap Scan Palm…") are
+     gone from both the sidebar and the palm-step scanprep;
+     the Good light line — the one preparation fact that
+     decides most scans — remains in both places, and the
+     nothing-to-line-up fact survives once, in the collapsed
+     how-it-works explanation. */
   (html.match(/Face a light so your palm is clearly lit/g) || []).length === 2 &&
-  (html.match(/There is nothing to line up: the app finds the hand by itself/g) || []).length >= 2 &&
-  (html.match(/a photo or a screen is never accepted/g) || []).length >= 2);
+  (html.match(/Whole palm in the frame/g) || []).length === 0 &&
+  (html.match(/Hold steady, then tap Scan Palm/g) || []).length === 0 &&
+  (html.match(/nothing to line up/g) || []).length === 1);
 
 /* ---------- owner face (§B.3) ------------------------------------------ */
 check('DESK the Desk becomes a console home on desktop (KPI strip over log/actions columns)',

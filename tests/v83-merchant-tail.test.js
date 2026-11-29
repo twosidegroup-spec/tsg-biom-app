@@ -217,11 +217,19 @@ check('WGATE a cancel during the wallet warm wait returns without running the fl
   walletRun.indexOf('return null; }') !== -1);
 
 /* ---------------- deliberate non-changes ---------------- */
-check('SCOPE the warm gate exists at exactly three call sites (terminal arm continuation, terminal gate, wallet gate) plus its definition',
-  (appSrc.match(/Pipeline\.whenWarm\(\)/g) || []).length === 3 &&
+check('SCOPE the warm gate exists at exactly four call sites (terminal arm continuation, terminal gate, wallet gate, enrolment gate) plus its definition',
+  /* v98 PIN CHANGE (named openly): the Chairman's standing
+     speed order and his 2026-11-29 23:50 order (a 4.6 s
+     registration against his 3–4 s bar, after 2.1–2.6 s
+     earlier the same evening) extend the v83 warm gate to
+     the enrolment capture — the one scan start that still
+     paid leftover warm-up inside its timed span. The count
+     moves 3 -> 4 for exactly that one added gate; the
+     definition stays single. */
+  (appSrc.match(/Pipeline\.whenWarm\(\)/g) || []).length === 4 &&
   (appSrc.match(/whenWarm: function/g) || []).length === 1);
-check('SCOPE enrolment and top-up scan starts are NOT gated (their spans are the registration band, v82)',
-  sliceBetween(appSrc, 'function runPalmCapture()', 'function renderTermPeople()').indexOf('whenWarm') === -1 &&
+check('SCOPE enrolment is gated (v98) and the top-up scan start is NOT gated (its span is the registration band, v82)',
+  sliceBetween(appSrc, 'function runPalmCapture()', 'function renderTermPeople()').indexOf('Pipeline.whenWarm()') !== -1 &&
   sliceBetween(appSrc, 'function runTopupCapture()', 'function openReregConfirm()').indexOf('whenWarm') === -1);
 
 console.log(fail === 0 ? 'ALL v83 MERCHANT-TAIL TESTS PASSED (' + pass + ')' : fail + ' FAILURES, ' + pass + ' passed');

@@ -187,8 +187,14 @@ function busyChecks() {
 function writeChecks() {
   check('WRITE both paced streams route loop status through a change-only setStatus',
     (appSrc.match(/function setStatus\(txt\)/g) || []).length === 2 &&
-    appSrc.indexOf("setStatus(guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show & Pay scanning — show an open hand to the camera.'));") !== -1 &&
-    appSrc.indexOf("setStatus(guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show an open hand to the camera.'));") !== -1);
+    /* v98 PIN CHANGE (named openly): the no-hand "show an open
+       hand" line is no longer written into the camera block
+       (Chairman's order, 2026-11-29 23:50) — both call sites
+       now map that one guidance value to the scanning state
+       and use it as the no-hand fallback too. The change-only
+       setStatus routing this check exists for is unchanged. */
+    appSrc.indexOf("setStatus(guide === 'Show an open hand to the camera' ? 'Show & Pay scanning…' : (guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Show & Pay scanning…')));") !== -1 &&
+    appSrc.indexOf("setStatus(guide === 'Show an open hand to the camera' ? 'Scanning…' : (guide || (seenHandNow ? 'Hand detected — hold steady.' : 'Scanning…')));") !== -1);
   check('WRITE no unconditional per-frame guidance write remains in either stream',
     appSrc.indexOf('statusEl.textContent = guide') === -1);
   check('SCRATCH palmFrameMeasures reuses one scratch canvas instead of allocating per frame',
