@@ -6631,7 +6631,13 @@
             }).catch(function () {});
           }
         }
-        toast('Enrolled: ' + person.id);
+        /* v98: no floating "Enrolled: <id>" toast here (Chairman's
+           clutter ruling, 2026-11-29 22:34): the fixed toast pill
+           landed on top of the Strengthen offer's buttons on the
+           Done screen, and it only duplicated what this card
+           already states inline — the "Registration done" heading
+           and the Biom ID line in the body above. The card is the
+           confirmation. */
         // Voice verdict (v23, his order): spoken ONLY here, after the
         // record is actually saved - never on a step, never early.
         Snd.chime();
