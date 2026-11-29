@@ -130,10 +130,15 @@ const termStart = sliceBetween(appSrc, 'function startTermCamera()', "$('termSta
 check('ARM arming the terminal retries a failed warm-up',
   termStart.indexOf('Pipeline.retryWarm();') !== -1 &&
   termStart.indexOf('Pipeline.retryWarm();') < termStart.indexOf('getTerminalPerson()'));
-check('ARM the warm arm is the v58 armed state, byte-identical copy, SCAN enabled',
+check('ARM the warm arm is the armed state, SCAN enabled, camera-block instruction line removed',
+  /* re-pinned 2026-11-29 22:21 (Chairman's order): the armed
+     "Camera on — the customer positions…" instruction line is
+     removed from the camera block; the warm arm now lands on an
+     empty status with SCAN enabled, exactly as before otherwise. */
   termStart.indexOf("if (warmNow === 'ready') {") !== -1 &&
   termStart.indexOf("$('termScan').disabled = false;") !== -1 &&
-  termStart.indexOf('Camera on — the customer positions an open palm in the frame, anywhere in view, then tap SCAN.') !== -1);
+  termStart.indexOf('the customer positions an open palm') === -1 &&
+  termStart.indexOf("status.textContent = '';") !== -1);
 check('ARM the warming arm holds SCAN and says the scanner is getting ready',
   termStart.indexOf("$('termScan').disabled = true;") !== -1 &&
   termStart.indexOf('Camera on — the scanner is getting ready, just a moment…') !== -1 &&

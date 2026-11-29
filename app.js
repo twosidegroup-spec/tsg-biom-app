@@ -6598,7 +6598,7 @@
           '<b>Biometric-only limits:</b> ' + (person.limits.perTx ? 'BDT ' + Number(person.limits.perTx).toLocaleString() + ' per transaction' : 'No per-transaction limit') + (person.limits.daily ? ', BDT ' + Number(person.limits.daily).toLocaleString() + ' per day' : '') + '<br>' +
           '<b>Palm Loyalty:</b> Active — 0 points<br>' +
           (ScanTimers.e.hasRun() ? '<b>Palm capture time:</b> ' + ScanTimers.e.elapsedText() + ' (the palm-capture step of this registration, measured on this device)<br>' : '') + // v74: the registration timer's total, stated on the completion screen (only when a capture actually ran this session)
-          '<b>Demo wallet:</b> Created — this Biom ID is the wallet account, balance BDT 0. Open My Wallet to use it now; from then on, your palm opens it (Palm Scan to Enter) and is asked again when money moves. Demo money inside the app, not real funds.';
+          '<b>Demo wallet:</b> Created — this Biom ID is the wallet account, balance BDT 0. Tap Enter your dashboard to use it now; from then on, your palm opens it (Palm Scan to Enter) and is asked again when money moves. Demo money inside the app, not real funds.';
         enroll = { details: null, palm: null, types: { palm: true } };
         enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; // v85: self-check state is per-enrolment
         /* v69: a fresh enrolment is a thin bank by definition
@@ -6720,7 +6720,8 @@
     return Cam.start($('palmVideo'), camFacing.enrollPalm, 'enrollPalm').then(function () {
       Pipeline.enterScanView();
       $('palmCapture').disabled = false;
-      $('palmStatus').textContent = 'Camera on — show your open hand in the frame, anywhere in view, at a natural distance, then tap Scan Palm.';
+      /* Chairman's order (2026-11-29 22:21): no instruction line inside the camera block — the armed status stays empty; live capture guidance still writes here during a scan. */
+      $('palmStatus').textContent = '';
     }).catch(function (e) { $('palmMsg').innerHTML = cameraErrorHTML(e); $('palmStatus').textContent = 'Camera blocked.'; });
   }
   function maybeArmEnroll() {
@@ -7377,7 +7378,7 @@
         var warmNow = Pipeline.warmState();
         if (warmNow === 'ready') {
           $('termScan').disabled = false;
-          status.textContent = 'Camera on — the customer positions an open palm in the frame, anywhere in view, then tap SCAN.';
+          status.textContent = ''; // 2026-11-29 22:21: camera-block instruction line removed (Chairman's order)
           return;
         }
         $('termScan').disabled = true;
@@ -7412,7 +7413,7 @@
             /* v83 board fix (Design seat, FIX-B): restore the
                armed pill the warming state replaced. */
             setSurfacePill('t', 'Ready');
-            status.textContent = 'Camera on — the customer positions an open palm in the frame, anywhere in view, then tap SCAN.';
+            status.textContent = ''; // 2026-11-29 22:21: camera-block instruction line removed (Chairman's order)
           } else {
             /* v83 board fix (Design seat, FIX-B/FIX-C): held
                failed state — pill + arm wording, as above. */
@@ -8262,7 +8263,7 @@
       // and analysis begins only on the Scan tap
       // (runWalletScan). An untapped preview analyses nothing,
       // can produce no verdict and queues no scan record.
-      $('wScanStatus').textContent = 'Camera on — position the open palm in the frame, then tap Scan.';
+      $('wScanStatus').textContent = '';
     }).catch(function (e) { $('wScanMsg').innerHTML = cameraErrorHTML(e); $('wScanStatus').textContent = 'Camera blocked.'; });
   }
   function runWalletScan() {
@@ -8307,7 +8308,7 @@
          here, or Scan stays disabled with the getting-ready
          status stuck. A card already closed ignores both
          writes harmlessly. */
-      if (walletControl.cancelled) { $('wScanRun').disabled = false; setScanPill('Ready'); $('wScanStatus').textContent = 'Camera on — position the open palm in the frame, then tap Scan.'; return null; }
+      if (walletControl.cancelled) { $('wScanRun').disabled = false; setScanPill('Ready'); $('wScanStatus').textContent = ''; return null; }
       /* v83 app-seat fix (review 2, F3a): walletScanFailed
          never touches wScanStatus — clear the getting-ready
          status on this failure path too. */
@@ -8617,7 +8618,7 @@
     Cam.start($('wScanVideo'), camFacing.walletAct, 'walletAct').then(function () {
       if (!palmScanBusy && walletScanCtx) {
         $('wScanRun').disabled = false;
-        $('wScanStatus').textContent = 'Camera on — position the open palm in the frame, then tap Scan.';
+        $('wScanStatus').textContent = '';
       }
     }).catch(function (e) { $('wScanMsg').innerHTML = cameraErrorHTML(e); $('wScanStatus').textContent = 'Camera blocked.'; });
   };
@@ -9833,7 +9834,7 @@
       // Guided Capture tap (runTopupCapture). At v43-v57 the
       // capture started by itself here; the Chairman's
       // 2026-11-25 order retired that.
-      $('topStatus').textContent = 'Camera on — position the open palm in the frame, then tap Run Guided Capture.';
+      $('topStatus').textContent = '';
     }).catch(function (e) { $('topMsg').innerHTML = cameraErrorHTML(e); $('topStatus').textContent = 'Camera blocked.'; });
   }
   function runTopupCapture() {

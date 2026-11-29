@@ -245,7 +245,6 @@
       <div class="scanpill" id="wScanPill"><span class="scanpill-dot"></span><span id="wScanPillText">Ready</span><span class="scantimer" id="wScanTimer"></span></div>
       <div class="camwrap"><video id="wScanVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
-        <div class="palmguide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="wScanStatus">Camera not started.</div></div>
       <div class="scaninds">
         <div class="scanind" id="wIndHand"><span class="dot"></span><span class="indtxt">Hand detected</span></div>
@@ -764,7 +763,6 @@
       <div class="scanpill" id="eScanPill"><span class="scanpill-dot"></span><span id="eScanPillText">Ready</span><span class="scantimer" id="eScanTimer"></span></div>
       <div class="camwrap"><video id="palmVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
-        <div class="palmguide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="palmStatus">Camera not started.</div>
         <div id="palmBurstRing" class="burstring hidden"><span>0%</span></div></div>
       <div class="scaninds">
@@ -780,7 +778,8 @@
     </div>
 
     <div id="enroll-done" class="card hidden">
-      <h2>Enrollment complete</h2>
+      <h2>Registration done</h2>
+      <div style="margin:10px 0 14px"><button class="btn primary" id="enrollDoneWallet">Enter your dashboard</button></div>
       <div id="enrollDoneBody" class="kv"></div>
       <div id="enrollStrengthenOffer" class="hidden" style="margin-top:12px">
         <div class="diagpanel"><div class="diagtitle">Make this palm easier to recognise</div>
@@ -789,7 +788,6 @@
         </div>
       </div>
       <button class="btn owner-only" id="enrollDoneRegistry">Open People Registry</button>
-      <button class="btn primary" id="enrollDoneWallet">Open My Wallet</button>
       <button class="btn owner-only" id="enrollDoneTerminal">Verify This Person</button>
     </div>
       </div>
@@ -945,7 +943,6 @@
       <div class="scanpill" id="uScanPill"><span class="scanpill-dot"></span><span id="uScanPillText">Ready</span><span class="scantimer" id="uScanTimer"></span></div>
       <div class="camwrap" id="topCamwrap"><video id="topVideo" autoplay playsinline muted></video>
         <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
-        <div class="palmguide" id="topPalmGuide" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></div>
         <div class="camstatus" id="topStatus">Camera not started.</div></div>
       <div class="scaninds">
         <div class="scanind" id="uIndHand"><span class="dot"></span><span class="indtxt">Hand detected</span></div>

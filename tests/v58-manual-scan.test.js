@@ -86,20 +86,26 @@ function makeEl() {
 
 const walletStart = sliceBetween(appSrc, 'function startWalletCamera()', 'function runWalletScan()');
 check('STRUCT wallet camera start contains NO scan call', walletStart.length > 0 && walletStart.indexOf('runWalletScan()') === -1);
-check('STRUCT wallet camera start lands on the armed copy', walletStart.indexOf('position the open palm in the frame, then tap Scan') !== -1);
+/* 2026-11-29 22:21 re-pin (Chairman's order): the "Camera on — …"
+   instruction line inside the camera block is REMOVED on every
+   scan surface — the armed status is now empty. The four STRUCT
+   and four BEHAVIOUR armed-copy checks below assert the new
+   state: the start path lands on an empty status and the old
+   copy is gone. The arm-only behaviour itself is unchanged. */
+check('STRUCT wallet camera start lands on the empty armed status (instruction line removed)', walletStart.indexOf("$('wScanStatus').textContent = '';") !== -1 && walletStart.indexOf('position the open palm') === -1);
 
 const termStart = sliceBetween(appSrc, 'function startTermCamera()', "$('termStart').addEventListener");
 check('STRUCT terminal camera start contains NO scan call', termStart.length > 0 && termStart.indexOf('runTermScan(') === -1);
-check('STRUCT terminal camera start lands on the armed copy', termStart.indexOf('then tap SCAN') !== -1);
+check('STRUCT terminal camera start lands on the empty armed status (instruction line removed)', termStart.indexOf("status.textContent = '';") !== -1 && termStart.indexOf('positions an open palm') === -1);
 
 const palmStart = sliceBetween(appSrc, 'function startPalmCamera()', 'function maybeArmEnroll()');
 check('STRUCT enrol camera start contains NO capture call', palmStart.length > 0 && palmStart.indexOf('runPalmCapture') === -1);
 check('STRUCT enrol camera start takes no auto-capture flag', palmStart.indexOf('autoCapture') === -1);
-check('STRUCT enrol camera start lands on the armed copy', palmStart.indexOf('then tap Scan Palm') !== -1);
+check('STRUCT enrol camera start lands on the empty armed status (instruction line removed)', palmStart.indexOf("$('palmStatus').textContent = '';") !== -1 && palmStart.indexOf('show your open hand') === -1);
 
 const topStart = sliceBetween(appSrc, 'function startTopupCamera()', 'function runTopupCapture()');
 check('STRUCT top-up camera start contains NO capture call', topStart.length > 0 && topStart.indexOf('runTopupCapture(') === -1);
-check('STRUCT top-up camera start lands on the armed copy', topStart.indexOf('tap Run Guided Capture') !== -1);
+check('STRUCT top-up camera start lands on the empty armed status (instruction line removed)', topStart.indexOf("$('topStatus').textContent = '';") !== -1 && topStart.indexOf('position the open palm') === -1);
 
 const walletRestarter = sliceBetween(appSrc, 'camRestarters.walletAct = function', "$('wScanStart').addEventListener");
 check('STRUCT wallet camera-switch restarter starts NO scan', walletRestarter.length > 0 && walletRestarter.indexOf('runWalletScan(') === -1);
@@ -199,7 +205,7 @@ async function behaviour() {
     await fn();
     check('BEHAVIOUR wallet camera opens ARMED: no scan ran', runs === 0);
     check('BEHAVIOUR wallet Scan button enabled while armed', els.wScanRun.disabled === false);
-    check('BEHAVIOUR wallet armed status copy shown', els.wScanStatus.textContent === 'Camera on — position the open palm in the frame, then tap Scan.', els.wScanStatus.textContent);
+    check('BEHAVIOUR wallet armed status is empty (instruction line removed 2026-11-29)', els.wScanStatus.textContent === '', els.wScanStatus.textContent);
   }
   /* terminal */
   {
@@ -219,7 +225,7 @@ async function behaviour() {
     await new Promise(function (r) { setTimeout(r, 0); });
     check('BEHAVIOUR terminal camera opens ARMED: no scan ran', runs === 0);
     check('BEHAVIOUR terminal SCAN button enabled while armed', els.termScan.disabled === false);
-    check('BEHAVIOUR terminal armed status copy shown', els.termStatus.textContent === 'Camera on — the customer positions an open palm in the frame, anywhere in view, then tap SCAN.', els.termStatus.textContent);
+    check('BEHAVIOUR terminal armed status is empty (instruction line removed 2026-11-29)', els.termStatus.textContent === '', els.termStatus.textContent);
   }
   /* enrolment */
   {
@@ -232,7 +238,7 @@ async function behaviour() {
     await fn();
     check('BEHAVIOUR enrol camera opens ARMED: no capture ran', runs === 0);
     check('BEHAVIOUR enrol Scan Palm button enabled while armed', els.palmCapture.disabled === false);
-    check('BEHAVIOUR enrol armed status copy shown', els.palmStatus.textContent.indexOf('then tap Scan Palm') !== -1, els.palmStatus.textContent);
+    check('BEHAVIOUR enrol armed status is empty (instruction line removed 2026-11-29)', els.palmStatus.textContent === '', els.palmStatus.textContent);
   }
   /* top-up */
   {
@@ -245,7 +251,7 @@ async function behaviour() {
     await fn();
     check('BEHAVIOUR top-up camera opens ARMED: no capture ran', runs === 0);
     check('BEHAVIOUR top-up capture button enabled while armed', els.topCapture.disabled === false);
-    check('BEHAVIOUR top-up armed status copy shown', els.topStatus.textContent === 'Camera on — position the open palm in the frame, then tap Run Guided Capture.', els.topStatus.textContent);
+    check('BEHAVIOUR top-up armed status is empty (instruction line removed 2026-11-29)', els.topStatus.textContent === '', els.topStatus.textContent);
   }
 
   /* runWalletScan with its real closure variables (direct eval so
