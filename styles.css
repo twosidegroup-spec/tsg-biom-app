@@ -28,6 +28,10 @@
 
 /* v75: the boot splash's pure-CSS fail-open (see index.html). */
 @keyframes bootSplashFailOpen{to{opacity:0;visibility:hidden}}
+/* Sleep-window fix 2026-11-29: Inter was named in --font-sans but never
+   loaded, so every device silently fell back to its own system font.
+   Self-hosted variable font (SIL OFL 1.1, licence in fonts/OFL.txt). */
+@font-face{font-family:"Inter";src:url("fonts/Inter-Latin-Variable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 :root{
   /* Ice-blue ramp (fresh): 950/900/800 are the deepest tones
      this design allows itself — deep blue-grey inks for text
@@ -184,6 +188,9 @@ h2{font-size:20px;font-weight:700;margin:0 0 10px;color:var(--text)}
 .btn.primary{background:linear-gradient(135deg,#57aae6,#2b7fc4);border:1px solid rgba(255,255,255,.55);color:#fff;
   box-shadow:0 10px 22px rgba(43,127,196,.28),var(--rim-shadow)}
 .btn.primary:hover{background:linear-gradient(135deg,#4aa3e0,#2578bb);border-color:rgba(255,255,255,.7)}
+/* Sleep-window fix 2026-11-29: row partners share one action height —
+   #palmCapture rendered 60px beside the 48px #palmStart. */
+#palmCapture{height:48px}
 .btn.danger{border-color:rgba(214,83,83,.4);color:var(--danger);background:var(--surface)}
 .btn.danger.solid{background:var(--danger);border-color:var(--danger);color:#fff}
 .btn.danger.solid:disabled{background:#e8b4b4;border-color:#e8b4b4;color:#fff}
@@ -216,7 +223,7 @@ select.personlist option{padding:8px 10px;border-radius:8px}
   min-height:48px;padding:10px 14px;font-size:13.5px;font-weight:700;cursor:pointer;
   display:inline-flex;align-items:center;box-shadow:var(--rim-shadow)}
 .chip:hover{border-color:var(--blue)}
-.chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th{text-align:left;color:var(--muted);font-size:12.5px;letter-spacing:.4px;padding:8px 10px;border-bottom:1px solid var(--line)}
 td{padding:10px;border-bottom:1px solid rgba(255,255,255,.5);vertical-align:top}
@@ -402,8 +409,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
    The camera stage is a solid dark surface — no glass, no
    blur, nothing between the user and the live camera. The
    card around it is glass; the stage itself never is. */
-.camwrap{position:relative;border-radius:20px;overflow:hidden;background:#0b1a26;aspect-ratio:4/3.4;
+.camwrap{position:relative;border-radius:20px;overflow:hidden;background:#0b1a26;aspect-ratio:4/4.3;
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+/* v97 (Chairman's order, 2026-11-29): the camera block was too
+   small — the hand did not fit or focus properly inside it.
+   The stage is taller (aspect 4/4.3, was 4/3.4) and the palm
+   guide larger, on every capture surface that shares .camwrap
+   (enrol palm step, wallet entry scan, terminal, top-up).
+   DISPLAY size only: the analysis reads the camera frame and
+   the landmark-derived ROI warp, never the element's box, so
+   what is analysed is unchanged. */
 .camwrap video{width:100%;height:100%;object-fit:cover;display:block}
 .camwrap video.mirror{transform:scaleX(-1)}
 .camstatus{position:absolute;left:12px;right:12px;bottom:12px;color:#eaf6ff;font-size:13.5px;font-weight:600;
@@ -415,7 +430,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .corners .bl{left:0;bottom:0;border-right:none;border-top:none;border-radius:0 0 0 10px}
 .corners .br{right:0;bottom:0;border-left:none;border-top:none;border-radius:0 0 10px 0}
 .palmguide{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
-.palmguide svg{width:150px;height:150px;stroke:rgba(168,216,250,.8);fill:none;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
+.palmguide svg{width:200px;height:200px;stroke:rgba(168,216,250,.8);fill:none;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}
 .camwrap.guided-live .palmguide svg{stroke:rgba(140,230,180,.9)}
 .burstring{position:absolute;top:12px;right:12px;width:54px;height:54px;border-radius:50%;
   background:rgba(6,20,32,.72);color:#eaf6ff;display:flex;align-items:center;justify-content:center;
@@ -461,7 +476,7 @@ body.sheet-open .sheet-backdrop{display:block}
 .hchip{background:var(--glass2);border:1px solid var(--rim);color:var(--blue-900);border-radius:14px;
   min-height:48px;padding:10px 16px;font-size:13.5px;font-weight:700;cursor:pointer;box-shadow:var(--rim-shadow)}
 .hchip:hover{border-color:var(--blue)}
-.hchip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.hchip.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
 
 /* ---- Community ----------------------------------------------
    Two tabs — Community (all enrolled users) and Support
@@ -470,7 +485,7 @@ body.sheet-open .sheet-backdrop{display:block}
 .commtabs{display:flex;gap:8px;margin-bottom:14px}
 .commtab{flex:1;background:var(--glass2);border:1px solid var(--rim);color:var(--blue-900);border-radius:14px;
   min-height:48px;padding:10px 16px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:var(--rim-shadow)}
-.commtab.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.commtab.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
 .chatcard{padding:16px}
 .chatthread{display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;padding:4px 2px}
 .chatmsg{align-self:flex-start;max-width:82%;background:rgba(255,255,255,.6);border:1px solid var(--rim);
@@ -515,7 +530,7 @@ body.sheet-open .sheet-backdrop{display:block}
 .setrow.danger .setic svg{stroke:var(--danger)}
 .setlbl{font-weight:600;flex:1}
 .setrow.danger .setlbl{color:var(--danger)}
-.setval{font-size:13px;color:var(--muted);font-weight:600}
+.setval{font-size:13px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .setchev{flex:none;display:flex}
 .setchev svg{width:19px;height:19px;stroke:var(--muted);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .setdetail{padding:4px 2px 14px}
@@ -545,8 +560,8 @@ svg.palmicon{stroke:var(--blue-dark)}
   font-weight:800;font-size:16px;color:#fff;background:#8fa6b5;border:1px solid var(--rim)}
 .brandchip.bkash{background:#e2136e}
 .brandchip.nagad{background:#ee4023}
-.brandchip.bank{background:#4aa3e0}
-.brandchip.card{background:#7cc4f5}
+.brandchip.bank{background:var(--blue-dark)}
+.brandchip.card{background:#2a74b8}
 .brandchip.pay{background:linear-gradient(135deg,#57aae6,#2b7fc4)}
 .versionline{margin:24px 0 8px;text-align:center;color:var(--muted);font-size:12.5px;
   letter-spacing:.4px;padding:12px;cursor:pointer;user-select:none;-webkit-user-select:none}
@@ -560,7 +575,7 @@ svg.palmicon{stroke:var(--blue-dark)}
 .enrolldot{position:relative;z-index:1;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--line);
   display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:var(--muted);
   background:rgba(255,255,255,.6)}
-.enrolldot.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.enrolldot.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
 .enrolldot.done{background:#e2f6ec;border-color:var(--ok);color:var(--ok)}
 .enroll-split{display:block}
 .enroll-side{display:none}
@@ -679,7 +694,7 @@ body.mode-customer:not(.role-merchant) #mainNav button[data-page="balance"]{disp
 body.mode-customer.role-merchant #mainNav button:not([data-page="scanner"]):not([data-page="balance"]){display:none!important}
 body.mode-customer:not(.role-merchant):not(.session-open) #mainNav{display:none!important}
 .ownerbar{position:sticky;top:0;z-index:60;display:flex;align-items:center;gap:10px;
-  background:rgba(13,58,86,.92);color:#fff;padding:8px 16px;font-size:13.5px;font-weight:700}
+  background:rgba(255,255,255,.66);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5);color:var(--text);padding:8px 16px;font-size:13.5px;font-weight:700}
 .ownerbar span{flex:1}
 .ownerbar .btn{background:#fff;color:var(--blue-950);border:none}
 /* The merchant terminal on the customer face (role layer
@@ -851,7 +866,7 @@ body[data-density="compact"]{--density-pad:14px;--density-row:44px;--density-sec
 .card{padding:var(--density-pad)}
 #enrollProgressBar{transform:scaleX(.3333)}
 .nav button.nav-scan{color:var(--blue-dark);font-weight:800}
-.nav button.nav-scan svg{background:linear-gradient(135deg,#57aae6,#2b7fc4);color:#fff;border-radius:50%;
+.nav button.nav-scan svg{background:rgba(43,127,196,.13);color:var(--blue-dark);border-radius:50%;
   padding:6px;width:34px;height:34px;box-shadow:0 6px 14px rgba(31,78,121,.25)}
 body.mode-customer.role-customer #activityInspector{display:none!important}
 @media (min-width:1024px){
@@ -953,4 +968,11 @@ body.mode-customer.role-merchant #page-terminal .card>h2{color:var(--text)}
   body.mode-customer.role-merchant #page-terminal #termScan,
   body.mode-customer.role-merchant #page-terminal #termNext,
   body.mode-customer.role-merchant #page-terminal #termResult{grid-column:2}
+}
+
+/* Sleep-window fix 2026-11-29: merchant Store select clipped at phone
+   width (the stacking rules above only apply to the desktop grid). */
+@media (max-width:640px){
+  #page-terminal .card>.row:has(#termStore){flex-direction:column;align-items:stretch}
+  #termStore{width:100%;min-width:0}
 }

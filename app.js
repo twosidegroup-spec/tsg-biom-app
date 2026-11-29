@@ -5045,6 +5045,22 @@
           return analysePalmFrame(frame).then(function (r) {
             if (i % 2 === 0) tracker.add(frame, r.lm);
             results.push(r);
+            /* v97 (enrolment speed, Chairman's 13 s report,
+               2026-11-29): the frame's PalmNet embedding starts
+               NOW, in the worker, while the burst chain analyses
+               the remaining frames on the main thread — instead
+               of every banking embedding waiting until after the
+               chain has drained, the selection has run and the
+               duplicate guard has been reached. embedPair is
+               cached by ROI object, so the banking calls below
+               (bank embeds + holdout) reuse these very results:
+               the same embeddings, computed from the same ROIs,
+               by the same runtime — only their START moves.
+               Fail-soft exactly as at banking: embedPair never
+               rejects and resolves null when the neural runtime
+               produces nothing. Nothing about what is captured,
+               analysed, selected or checked changes. */
+            if (r.roi) { try { PalmNet.embedPair(r.roi); } catch (e) {} }
             if (r.lm) lmSets.push(r.lm);
             // Pose tags ride along for the Add Angles candidate
             // selection (diversity by measured presentation when
@@ -6544,10 +6560,13 @@
         enrolledAt: Date.now()
       };
       /* v85: the bankHealth mark — the ONE additive optional
-         field v85 writes, only on a NEW enrolment whose bank
+         field v85 wrote, only on a NEW enrolment whose bank
          the self-check could not confirm (failed / skipped /
          stopped). Display-only (B.personBankWeak); absent on
-         confirmed banks and on every pre-v85 record. */
+         confirmed banks and on every pre-v85 record. v97: the
+         self-check is removed, so enrollBankWeak is never set
+         for new enrolments and this write never fires for
+         them; it remains for the pre-v97 records' shape. */
       if (enrollBankWeak) person.bankHealth = enrollBankWeak;
       return DB.put('people', person).then(function () {
         // v56 Scan Sync: the new bank upserts and the enrol scan
@@ -6555,35 +6574,26 @@
         Sync.noteProfile(person);
         Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled' });
         /* v96: registration itself authenticated this palm (the
-           enrolment burst plus its self-check), so the new
+           enrolment burst and its banking checks), so the new
            wallet opens for its owner straight from the Done
            screen — the design's Register → Open my wallet →
            Wallet Home. Later entries use Palm Scan to Enter. */
         walletSessionId = person.id;
-        /* v85: the enrolment's per-stage evidence row (local log,
-           existing log shape) and the self-check's scan record.
-           The self-check record rides kind 'verify' — an existing
-           kind in the frozen scan-record schema — with the
-           distinguishing marker in the result field's value
-           space ('Self-Check Verified' / 'Self-Check Denied');
-           no schema field was added. A skipped or stopped
-           self-check ran no scan and writes no scan record. */
-        var sc = enrollSelfCheck, scHoldout = enrollHoldout;
-        var scText = !sc ? 'not run'
-          : !sc.ran ? 'skipped — this profile is marked for Strengthen guidance'
-          : sc.stopped ? 'stopped before a verdict — this profile is marked for Strengthen guidance'
-          : sc.verified ? 'passed — a fresh scan of the same palm matched this enrolment'
-          : 'FAILED — the confirmation scan did not match this enrolment; this profile is marked for Strengthen guidance';
-        DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Enrolment self-check: ' + scText + (sc && sc.ran && !sc.stopped ? ' (EDCC ' + (typeof sc.edcc === 'number' ? sc.edcc.toFixed(3) : 'n/a') + ', PalmNet ' + (typeof sc.neural === 'number' ? sc.neural.toFixed(3) : 'n/a') + ').' : '.'), result: 'Enrolled' }).catch(function () { return null; });
-        if (sc && sc.ran && !sc.stopped) {
-          Sync.noteScan({ kind: 'verify', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), edccScore: sc.edcc, palmnetScore: sc.neural, result: sc.verified ? 'Self-Check Verified' : 'Self-Check Denied' });
-        }
+        /* v97: the enrolment's per-stage evidence row (local
+           log, existing log shape). The v85 self-check is
+           removed (Chairman's ruling, 2026-11-29 19:23), so
+           the row carries the within-burst holdout evidence
+           only, and no self-check scan record is written —
+           registration completed at banking. */
+        var scHoldout = enrollHoldout;
+        var scText = 'Not required — registration completed at banking; strengthen anytime from the dashboard Strengthen page';
+        DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Confirmation scan: not required (removed by the Chairman\u2019s 2026-11-29 ruling — registration completes at banking).', result: 'Enrolled' }).catch(function () { return null; });
         setStep('done');
         $('enrollDoneBody').innerHTML =
           '<b>Name:</b> ' + esc(person.name) + '<br><b>Biom ID:</b> ' + esc(person.id) + '<br>' +
           '<b>Store:</b> ' + esc(person.store) + '<br>' +
           '<b>Palm:</b> ' + (person.palmProfile && person.palmProfile.v === 3 ? 'Enrolled (palmprint — EDCC competitive code, ' + person.palmProfile.codes.length + ' individual captures, movement-checked)' : person.palmProfile ? 'Enrolled (palmprint — ' + (Array.isArray(person.palmProfile.codes) ? person.palmProfile.codes.length : 0) + ' bit-packed templates banked, movement-checked)' : 'Not enrolled') + '<br>' +
-          '<b>Palm confirmation:</b> ' + esc(scText) + '<br>' +
+          '<b>Strengthen:</b> ' + esc(scText) + '<br>' +
           '<b>Wallet:</b> ' + (person.walletProvider ? esc(person.walletProvider) + ' ' + esc(B.maskWalletNumber(person.walletNumber)) : 'Not linked') + '<br>' +
           '<b>Biometric-only limits:</b> ' + (person.limits.perTx ? 'BDT ' + Number(person.limits.perTx).toLocaleString() + ' per transaction' : 'No per-transaction limit') + (person.limits.daily ? ', BDT ' + Number(person.limits.daily).toLocaleString() + ' per day' : '') + '<br>' +
           '<b>Palm Loyalty:</b> Active — 0 points<br>' +
@@ -6852,159 +6862,26 @@
   }
 
   function settleCaptureReload() { moneyCommitBusy = false; checkPendingSwReload(); }
-  /* ================= v85: enrolment self-check =================
-     THE CORE FIX. Banking (bankCapturedPalm) proves the burst's
-     frames agree with each other; it never proved the banked
-     profile can match a FRESH presentation of the same palm —
-     the gap a 2026-11-28 enrolment (TSG-BIO-2843) fell through:
-     banked in 2.4 s, passed the topup banking guard twice, then
-     matched nothing ever again. Now, immediately after a NEW
-     enrolment banks (this flow only — never topup, never the
-     re-registration replace path, which has its own guard), the
-     wizard asks for the same palm once more and runs the REAL
-     streamed verify (streamVerifyPalm) against the just-banked
-     profile, judged by its PLAIN fused verdict — the same
-     judgement a loyalty/identify scan uses. strictMoney is NOT
-     applied: the self-check's question is "can this bank match
-     this palm at all", not "may money move" — the money rule's
-     two-frame + impostor-margin demands would fail banks that
-     verify perfectly well for identification, and no money is
-     at stake in a confirmation scan.
-       PASS  -> enrolment completes (finishEnrollment) with the
-                confirmation stated on the Done screen.
-       FAIL  -> the user is told plainly, on the spot, and can
-                capture the palm again (runPalmCapture — the
-                existing machinery, duplicate guard and all,
-                replacing the in-memory bank before any person
-                exists) or keep the enrolment and finish: the
-                profile is then marked bankHealth.weak so My
-                Account / Registry guide them to Strengthen.
-                Nothing is ever deleted or silently kept
-                unmarked.
-       SKIP / CANCEL -> the enrolment still completes (a cancel
-                never wedges the wizard and never un-banks
-                anything), marked self-check-skipped so the
-                Strengthen guidance follows the profile.
-     The scan is recorded like other scans: a local log row and,
-     once the person exists, a Sync.noteScan of kind 'verify'
-     (an existing kind in the frozen schema) whose result rides
-     the existing result field's value space: 'Self-Check
-     Verified' / 'Self-Check Denied'. A skipped or stopped
-     self-check ran no scan, so it writes no scan record — only
-     the local log line in finishEnrollment. */
-  var selfCheckBusy = false;
+  /* ================= v97: enrolment self-check REMOVED =================
+     The v85 confirm scan (a second streamed verify between
+     banking and completion) is REMOVED from the enrolment path
+     by the Chairman's ruling of 2026-11-29 19:23: "কনফার্ম
+     স্ক্যান দরকার নেই... strengthening করায়ে নিবে" — no
+     confirmation scan is needed after registration, because
+     the in-dashboard Strengthen page already covers
+     strengthening. Registration now completes at banking
+     (bankCapturedPalm calls advanceFrom('palm') directly).
+     What remains of v85: the within-burst holdout (evidence in
+     the enrolment log row, computed at banking) and the
+     bankHealth mark READER (B.personBankWeak guidance for
+     pre-v97 profiles that carry the mark). No new enrolment
+     can acquire the mark, and no verify/matching code changed.
+     The within-burst holdout text helper follows. */
   function holdoutMeasuredText(h) {
     if (!h) return 'Within-burst holdout: not computed.';
     if (!h.checked) return 'Within-burst holdout: no non-picked usable burst frame was available to score, so the holdout is unchecked (no signal).';
     return 'Within-burst holdout: burst frame ' + h.frameIndex + ' (not one of the banked picks) scored EDCC ' + (typeof h.edccScore === 'number' ? h.edccScore.toFixed(3) : 'n/a') + ' (bar ' + B.PALMPRINT_THRESHOLD + ') / PalmNet ' + (typeof h.neuralScore === 'number' ? h.neuralScore.toFixed(3) : 'n/a') + ' (bar ' + B.PALMNET_THRESHOLD + ') against the banked templates — fused verdict ' + (h.verified ? 'VERIFIED' : 'NOT verified') + '.';
   }
-  function renderSelfCheck(state) {
-    var el = $('palmSelfCheck');
-    if (!el) return;
-    if (state === 'hidden') { el.classList.add('hidden'); el.innerHTML = ''; return; }
-    el.classList.remove('hidden');
-    if (state === 'offered') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">One more scan — confirm your palm works</div>' +
-        '<div class="diagrow">Your palm is banked. Now show the <b>same palm</b> once more, the way you would at a shop counter. This confirmation scan proves the banked palm can actually be recognised — if it cannot, you will be told here and can capture the palm again straight away, instead of finding out later when a scan fails.</div>' +
-        '<div style="margin-top:10px"><button class="btn primary" id="selfCheckScan">Scan to confirm</button> <button class="btn" id="selfCheckSkip">Skip for now</button></div></div>';
-      $('selfCheckScan').onclick = runEnrolSelfCheck;
-      $('selfCheckSkip').onclick = skipEnrolSelfCheck;
-    } else if (state === 'checking') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">Checking your palm…</div>' +
-        '<div class="diagrow">Show the same palm to the camera and hold it steady. The scan running now is the ordinary palm scan, judged exactly as a normal recognition scan is judged.</div></div>';
-    } else if (state === 'passed') {
-      el.innerHTML = '<div class="success">Confirmation passed — this palm matches the bank just enrolled.</div>';
-    } else if (state === 'failed') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">This enrolment did not confirm</div>' +
-        '<div class="diagrow">The palm just enrolled <b>did not match</b> its own confirmation scan. Kept as it is, everyday scans of this palm would likely fail the same way. You can capture the palm again now — a fresh capture replaces this bank before anything is saved — or keep this enrolment and finish; if you keep it, this profile will carry a reminder to Strengthen the palm (Add Angles) from My Account, which is the usual fix.</div>' +
-        '<div style="margin-top:10px"><button class="btn primary" id="selfCheckRecapture">Capture my palm again</button> <button class="btn" id="selfCheckKeep">Keep this enrolment and finish</button></div></div>';
-      $('selfCheckRecapture').onclick = recaptureEnrolPalm;
-      $('selfCheckKeep').onclick = skipEnrolSelfCheck;
-    }
-  }
-  function beginEnrolSelfCheck() {
-    renderSelfCheck('offered');
-    startPalmCamera(); // the confirmation scan runs on this step's camera, exactly like the capture did
-  }
-  function runEnrolSelfCheck() {
-    if (selfCheckBusy || !enroll.palm) return;
-    selfCheckBusy = true;
-    Research.clearBuffer(); // v85: a fresh scan starts with an empty research buffer, as a fresh capture does (the tapFrame consent gates inside the stream are unchanged)
-    renderSelfCheck('checking');
-    var control = { cancelled: false, onFrame: function (info) { var fr = enrolSession.frame({ hasHand: info.hasHand, pose: info.pose }); enrolInds.update(info, fr); } };
-    enrollControl = control; // the wizard's existing cancel handle: leaving the enrol page cancels this scan exactly like a capture
-    enrolSession.enter();
-    enrolInds.reset();
-    setSurfacePill('e', 'Scanning');
-    var probe = { id: '', name: enroll.details ? enroll.details.name : '', palmProfile: enroll.palm };
-    streamVerifyPalm($('palmVideo'), $('palmStatus'), probe, [], null, function () {}, control).then(function (out) {
-      selfCheckBusy = false;
-      setSurfacePill('e', 'Ready');
-      if (out.stopped) {
-        // Cancel: never wedges, never un-banks. The enrolment
-        // completes, marked so Strengthen guidance follows it.
-        enrollSelfCheck = { ran: true, verified: false, stopped: true, edcc: null, neural: null };
-        enrollBankWeak = { weak: true, reason: 'self-check-skipped', ts: Date.now() };
-        finishEnrolSelfCheck();
-        return;
-      }
-      var verified = !!(out.r && out.r.verified);
-      enrollSelfCheck = {
-        ran: true, verified: verified,
-        edcc: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : (out.r && typeof out.r.similarity === 'number' ? out.r.similarity : null),
-        neural: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : (out.r && typeof out.r.neuralScore === 'number' ? out.r.neuralScore : null)
-      };
-      if (verified) {
-        // The stronger evidence wins: a bank that just matched a
-        // fresh presentation is NOT marked weak, even when the
-        // single-frame holdout read low (the holdout stays in
-        // the enrolment log as evidence, nothing more).
-        enrollBankWeak = null;
-        renderSelfCheck('passed');
-        Snd.chime();
-        finishEnrolSelfCheck();
-      } else {
-        enrollBankWeak = { weak: true, reason: 'self-check-failed', ts: Date.now() };
-        renderSelfCheck('failed');
-        Snd.buzz();
-      }
-    }).catch(function () {
-      selfCheckBusy = false;
-      setSurfacePill('e', 'Ready');
-      enrollSelfCheck = { ran: true, verified: false, error: true, edcc: null, neural: null };
-      enrollBankWeak = { weak: true, reason: 'self-check-failed', ts: Date.now() };
-      renderSelfCheck('failed');
-      Snd.buzz();
-    });
-  }
-  function skipEnrolSelfCheck() {
-    if (!enrollSelfCheck || !enrollSelfCheck.ran) {
-      enrollSelfCheck = { ran: false, verified: false, edcc: null, neural: null };
-      enrollBankWeak = { weak: true, reason: 'self-check-skipped', ts: Date.now() };
-    }
-    // From the FAILED state the mark already reads
-    // self-check-failed; skipping there keeps it.
-    finishEnrolSelfCheck();
-  }
-  function recaptureEnrolPalm() {
-    // A fresh capture through the existing machinery: the
-    // in-memory bank is discarded (no person exists yet, so
-    // nothing stored is touched), and Scan Palm runs the full
-    // capture + duplicate guard + banking + self-check again.
-    renderSelfCheck('hidden');
-    enroll.palm = null;
-    enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null;
-    $('palmMsg').innerHTML = '';
-    $('palmCapture').disabled = false;
-    startPalmCamera();
-    $('palmStatus').textContent = 'Capture your palm again — show one open palm, fingers spread, in good light, hold it steady, then tap Scan Palm.';
-  }
-  function finishEnrolSelfCheck() {
-    renderSelfCheck('hidden');
-    Cam.stop();
-    advanceFrom('palm');
-  }
-
   function runPalmCapture() {
     if (palmScanBusy) return;
     if (!enroll.details) return;
@@ -7116,6 +6993,17 @@
          set.) */
       var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
       var bankEmbedsPromise = PalmNet.embedRois(pickRois);
+      /* v97 (enrolment speed): the within-burst holdout frame is
+         chosen and its embedding started HERE, alongside the bank
+         embeds — not inside bankCapturedPalm after the bank
+         embeds have resolved, where it used to add a whole
+         serial embed round-trip to the end of banking. The
+         holdout frame, its check and its bars are unchanged;
+         only the embedding's start moves earlier (and on the
+         common path it is already cached from the burst-time
+         speculative embed in recordBurstAnalysed). */
+      var holdoutFrame = B.burstHoldoutFrame(res.results, sel);
+      var holdoutEmbPromise = holdoutFrame ? PalmNet.embedRois([holdoutFrame.roi]) : Promise.resolve([]);
       /* v80 Seat 1 fix: the chain is RETURNED and CAUGHT — a
          storage failure here must never wedge enrolment with
          the button disabled and the reload unsettled; the
@@ -7174,14 +7062,14 @@
         }
         /* v85: WITHIN-BURST HOLDOUT — score one non-picked burst
            frame against the bank just built (B.burstHoldoutCheck;
-           the frame's PalmNet embedding is computed here, from
-           data already in hand — no extra camera time). The
-           result is evidence only: it rides the success text
-           below and the enrolment's log row, and feeds the
-           weak-bank signal if the self-check never confirms. */
-        var holdoutFrame = B.burstHoldoutFrame(res.results, sel);
-        var holdoutEmbP = holdoutFrame ? PalmNet.embedRois([holdoutFrame.roi]) : Promise.resolve([]);
-        return holdoutEmbP.then(function (hembs) {
+           the frame's PalmNet embedding is computed from data
+           already in hand — no extra camera time). The result
+           is evidence only: it rides the success text below and
+           the enrolment's log row. v97: the holdout frame is
+           picked and its embedding started beside the bank
+           embeds above (holdoutEmbPromise), not here — the
+           check itself, its frame and its bars are unchanged. */
+        return holdoutEmbPromise.then(function (hembs) {
           enrollHoldout = B.burstHoldoutCheck(holdoutFrame, enroll.palm, (hembs || []).filter(function (e) { return !!e; }));
           Cam.stop();
           $('palmStatus').textContent = 'Palm captured.';
@@ -7194,12 +7082,15 @@
           $('palmMsg').innerHTML = '<div class="success">Palm enrolled in ' + (res.elapsedMs / 1000).toFixed(1) + ' s: one 900 ms burst (' + res.burst.frames + ' frames) banked ' + sel.codes.length + ' palmprint templates (bit-packed EDCC — the palm\'s own print pattern), and passive liveness passed (natural micro-shift ' + (res.burst.liveness.microShift * 100).toFixed(1) + '% across the burst).' + esc(neuralNote) + esc(handNote) + ' ' + esc(holdoutMeasuredText(enrollHoldout)) + '</div>';
           Snd.chime();
           Snd.speak('Palm captured');
-          /* v85: the enrolment does NOT complete yet — the
-             self-check runs first (see the v85 block above
-             runPalmCapture). advanceFrom('palm') is reached only
-             through finishEnrolSelfCheck / the self-check's own
-             outcomes. */
-          beginEnrolSelfCheck();
+          /* v97 (Chairman's ruling, 2026-11-29 19:23 —
+             "কনফার্ম স্ক্যান দরকার নেই... strengthening করায়ে
+             নিবে"): the v85 self-check no longer sits between
+             banking and completion. Registration COMPLETES at
+             banking: the in-dashboard Strengthen page already
+             covers strengthening, so no confirm scan is asked
+             for here. advanceFrom('palm') runs exactly as it
+             did through the self-check's own finish path. */
+          advanceFrom('palm');
           settleCaptureReload(); // v71: enrolment outcome fully applied
         });
       });

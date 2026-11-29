@@ -465,7 +465,7 @@
      is excluded, so cold durationMs is not directly
      comparable with pre-v83 cold records. The migration step
      is a pure adoption (see biometrics.js). */
-  var APP_DATA_VERSION = 'v94';
+  var APP_DATA_VERSION = 'v95';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -5045,6 +5045,22 @@
           return analysePalmFrame(frame).then(function (r) {
             if (i % 2 === 0) tracker.add(frame, r.lm);
             results.push(r);
+            /* v97 (enrolment speed, Chairman's 13 s report,
+               2026-11-29): the frame's PalmNet embedding starts
+               NOW, in the worker, while the burst chain analyses
+               the remaining frames on the main thread — instead
+               of every banking embedding waiting until after the
+               chain has drained, the selection has run and the
+               duplicate guard has been reached. embedPair is
+               cached by ROI object, so the banking calls below
+               (bank embeds + holdout) reuse these very results:
+               the same embeddings, computed from the same ROIs,
+               by the same runtime — only their START moves.
+               Fail-soft exactly as at banking: embedPair never
+               rejects and resolves null when the neural runtime
+               produces nothing. Nothing about what is captured,
+               analysed, selected or checked changes. */
+            if (r.roi) { try { PalmNet.embedPair(r.roi); } catch (e) {} }
             if (r.lm) lmSets.push(r.lm);
             // Pose tags ride along for the Add Angles candidate
             // selection (diversity by measured presentation when
@@ -6385,9 +6401,12 @@
     } else if (!FaceMode.isOwner() && RoleMode.isMerchant() && FaceMode.OWNER_PAGES.indexOf(requestedPage) !== -1) {
       page = 'terminal';
     }
-    var scrollActivity = page === 'activity';
-    if (scrollActivity) page = 'wallet';
-    var navPage = scrollActivity ? 'activity' : page === 'topup' ? 'registry' : page === 'account' ? (FaceMode.isOwner() ? 'wallet' : 'account') : (page === 'stores' || page === 'logs' || page === 'partner') ? 'more' : page;
+    /* v96 (Chairman's order, 2026-11-29 — the approved design
+       wins): 'activity' is its own page now — the design's
+       Payment History with search and filters — not the wallet
+       scrolled to a card. 'community' is the design's Community
+       page. The v63–v95 scroll-to-card routing is retired. */
+    var navPage = page === 'topup' ? (FaceMode.isOwner() ? 'registry' : 'account') : page === 'account' ? (FaceMode.isOwner() ? 'wallet' : 'account') : (page === 'stores' || page === 'logs' || page === 'partner') ? 'more' : page;
     if (requestedPage === 'scanner' && page === 'terminal') navPage = 'scanner'; // v67: the merchant tab keeps its own name lit
     document.querySelectorAll('#mainNav button').forEach(function (b) {
       var on = b.dataset.page === navPage;
@@ -6418,6 +6437,9 @@
     if (page === 'wallet') { renderWallet(); Pipeline.enterScanView(); }
     if (page === 'more') { fillSyncSettings(); }
     if (page === 'account') { renderAccount(); }
+    if (page === 'activity') { renderActivity(); }
+    if (page === 'community') { renderCommunity(); }
+    if (page !== 'community') { stopVoiceNote(true); }
     if (page === 'inbox') { renderInbox(); }
     if (page === 'settings') { renderSettings(); }
     if (page === 'balance') { renderMerchantBalance(); }
@@ -6445,12 +6467,6 @@
       Pipeline.enterScanView(); maybeArmEnroll();
     }
     window.scrollTo(0, 0);
-    if (scrollActivity) {
-      setTimeout(function () {
-        var card = $('wActivityCard');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 350);
-    }
   }
   document.querySelectorAll('#mainNav button').forEach(function (b) {
     b.addEventListener('click', function () { go(b.dataset.page); });
@@ -6544,45 +6560,45 @@
         enrolledAt: Date.now()
       };
       /* v85: the bankHealth mark — the ONE additive optional
-         field v85 writes, only on a NEW enrolment whose bank
+         field v85 wrote, only on a NEW enrolment whose bank
          the self-check could not confirm (failed / skipped /
          stopped). Display-only (B.personBankWeak); absent on
-         confirmed banks and on every pre-v85 record. */
+         confirmed banks and on every pre-v85 record. v97: the
+         self-check is removed, so enrollBankWeak is never set
+         for new enrolments and this write never fires for
+         them; it remains for the pre-v97 records' shape. */
       if (enrollBankWeak) person.bankHealth = enrollBankWeak;
       return DB.put('people', person).then(function () {
         // v56 Scan Sync: the new bank upserts and the enrol scan
         // record queues (no-ops when sync is off).
         Sync.noteProfile(person);
         Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled' });
-        /* v85: the enrolment's per-stage evidence row (local log,
-           existing log shape) and the self-check's scan record.
-           The self-check record rides kind 'verify' — an existing
-           kind in the frozen scan-record schema — with the
-           distinguishing marker in the result field's value
-           space ('Self-Check Verified' / 'Self-Check Denied');
-           no schema field was added. A skipped or stopped
-           self-check ran no scan and writes no scan record. */
-        var sc = enrollSelfCheck, scHoldout = enrollHoldout;
-        var scText = !sc ? 'not run'
-          : !sc.ran ? 'skipped — this profile is marked for Strengthen guidance'
-          : sc.stopped ? 'stopped before a verdict — this profile is marked for Strengthen guidance'
-          : sc.verified ? 'passed — a fresh scan of the same palm matched this enrolment'
-          : 'FAILED — the confirmation scan did not match this enrolment; this profile is marked for Strengthen guidance';
-        DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Enrolment self-check: ' + scText + (sc && sc.ran && !sc.stopped ? ' (EDCC ' + (typeof sc.edcc === 'number' ? sc.edcc.toFixed(3) : 'n/a') + ', PalmNet ' + (typeof sc.neural === 'number' ? sc.neural.toFixed(3) : 'n/a') + ').' : '.'), result: 'Enrolled' }).catch(function () { return null; });
-        if (sc && sc.ran && !sc.stopped) {
-          Sync.noteScan({ kind: 'verify', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), edccScore: sc.edcc, palmnetScore: sc.neural, result: sc.verified ? 'Self-Check Verified' : 'Self-Check Denied' });
-        }
+        /* v96: registration itself authenticated this palm (the
+           enrolment burst and its banking checks), so the new
+           wallet opens for its owner straight from the Done
+           screen — the design's Register → Open my wallet →
+           Wallet Home. Later entries use Palm Scan to Enter. */
+        walletSessionId = person.id;
+        /* v97: the enrolment's per-stage evidence row (local
+           log, existing log shape). The v85 self-check is
+           removed (Chairman's ruling, 2026-11-29 19:23), so
+           the row carries the within-burst holdout evidence
+           only, and no self-check scan record is written —
+           registration completed at banking. */
+        var scHoldout = enrollHoldout;
+        var scText = 'Not required — registration completed at banking; strengthen anytime from the dashboard Strengthen page';
+        DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Confirmation scan: not required (removed by the Chairman\u2019s 2026-11-29 ruling — registration completes at banking).', result: 'Enrolled' }).catch(function () { return null; });
         setStep('done');
         $('enrollDoneBody').innerHTML =
           '<b>Name:</b> ' + esc(person.name) + '<br><b>Biom ID:</b> ' + esc(person.id) + '<br>' +
           '<b>Store:</b> ' + esc(person.store) + '<br>' +
           '<b>Palm:</b> ' + (person.palmProfile && person.palmProfile.v === 3 ? 'Enrolled (palmprint — EDCC competitive code, ' + person.palmProfile.codes.length + ' individual captures, movement-checked)' : person.palmProfile ? 'Enrolled (palmprint — ' + (Array.isArray(person.palmProfile.codes) ? person.palmProfile.codes.length : 0) + ' bit-packed templates banked, movement-checked)' : 'Not enrolled') + '<br>' +
-          '<b>Palm confirmation:</b> ' + esc(scText) + '<br>' +
+          '<b>Strengthen:</b> ' + esc(scText) + '<br>' +
           '<b>Wallet:</b> ' + (person.walletProvider ? esc(person.walletProvider) + ' ' + esc(B.maskWalletNumber(person.walletNumber)) : 'Not linked') + '<br>' +
           '<b>Biometric-only limits:</b> ' + (person.limits.perTx ? 'BDT ' + Number(person.limits.perTx).toLocaleString() + ' per transaction' : 'No per-transaction limit') + (person.limits.daily ? ', BDT ' + Number(person.limits.daily).toLocaleString() + ' per day' : '') + '<br>' +
           '<b>Palm Loyalty:</b> Active — 0 points<br>' +
           (ScanTimers.e.hasRun() ? '<b>Palm capture time:</b> ' + ScanTimers.e.elapsedText() + ' (the palm-capture step of this registration, measured on this device)<br>' : '') + // v74: the registration timer's total, stated on the completion screen (only when a capture actually ran this session)
-          '<b>Demo wallet:</b> Created — this Biom ID is the wallet account, balance BDT 0. Open My Wallet to use it; your palm is asked for only when money moves. Demo money inside the app, not real funds.';
+          '<b>Demo wallet:</b> Created — this Biom ID is the wallet account, balance BDT 0. Open My Wallet to use it now; from then on, your palm opens it (Palm Scan to Enter) and is asked again when money moves. Demo money inside the app, not real funds.';
         enroll = { details: null, palm: null, types: { palm: true } };
         enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; // v85: self-check state is per-enrolment
         /* v69: a fresh enrolment is a thin bank by definition
@@ -6629,7 +6645,18 @@
     });
   }
 
+  /* v96: the design's required consent — the Continue button
+     stays disabled until the box is ticked, and the handler
+     re-checks (a disabled button is a presentation state, not
+     the rule). The consent text itself lives in the markup. */
+  $('enConsent').addEventListener('change', function () {
+    $('enrollDetailsNext').disabled = !this.checked;
+  });
   $('enrollDetailsNext').addEventListener('click', function () {
+    if (!$('enConsent').checked) {
+      $('enrollDetailsError').innerHTML = '<div class="error">Please tick the consent box first — palm registration needs your agreement to the Biometric Data Policy and Privacy Policy.</div>';
+      return;
+    }
     var name = $('enName').value.trim();
     var provider = $('enWalletProvider').value;
     var walletRaw = $('enWalletNumber').value.trim();
@@ -6653,11 +6680,14 @@
       limitDaily: Number($('enLimitDaily').value) > 0 ? Number($('enLimitDaily').value) : null
     };
     setStep('palm');
-    // v58 MANUAL SCAN: the palm step opens its camera and arms
-    // — the guided capture begins only on the Scan Palm tap.
-    // (v43-v57 started the camera AND the capture here by
-    // themselves; retired by the Chairman's 2026-11-25 order.)
-    startPalmCamera();
+    // Fresh design (Chairman's order, 2026-11-29): the palm
+    // step opens with the camera OFF — the user turns it on
+    // with Start Camera, and the guided capture begins only
+    // on the Register my palm tap (the v58 manual-scan rule,
+    // unchanged). (v58–v96 opened the camera on entry; the
+    // 2026-11-29 order retired that too.)
+    $('palmCapture').disabled = true;
+    $('palmStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Register my palm.';
   });
 
   /* Palm enroll (v45): once a capture is started, the app
@@ -6690,172 +6720,168 @@
     return Cam.start($('palmVideo'), camFacing.enrollPalm, 'enrollPalm').then(function () {
       Pipeline.enterScanView();
       $('palmCapture').disabled = false;
-      $('palmStatus').textContent = 'Camera on — show your open hand in the frame, anywhere in view, at a natural distance, then tap Scan Palm. Nothing is captured until you tap: on the tap the app watches live, and the moment a sharp open palm is seen a 900 ms capture burst runs and the palm is banked.';
+      $('palmStatus').textContent = 'Camera on — show your open hand in the frame, anywhere in view, at a natural distance, then tap Scan Palm.';
     }).catch(function (e) { $('palmMsg').innerHTML = cameraErrorHTML(e); $('palmStatus').textContent = 'Camera blocked.'; });
   }
   function maybeArmEnroll() {
-    if (!enroll.details) return;
-    if ($('enroll-palm').classList.contains('hidden')) return;
-    startPalmCamera();
+    /* Fresh design (2026-11-29): entering or returning to the
+       palm step never starts the camera — it stays off until
+       the user taps Start Camera (or switches the camera
+       toggle, which restarts through camRestarters). */
+    return;
   }
   $('palmStart').addEventListener('click', function () { startPalmCamera(); });
   camRestarters.enrollPalm = function () { startPalmCamera(); };
   /* v71: enrolment/topup capture settle — clears the money-commit
      hold and delivers a held service-worker update reload. */
+  /* ---------------- v96 Strengthen — the guided four-view session ----------------
+     The design's page 6 (Chairman's order, 2026-11-29): coverage
+     is four named views of the SAME palm — Straight, Tilt left,
+     Tilt right, Guided view. Each view's capture is the real
+     Add Angles burst below (runTopupCapture): the burst is
+     guard-checked against the banked palm and banks diverse
+     templates exactly as it always has — the session adds no
+     engine path of its own. What the session owns is only the
+     choreography: which view is current, the oriented guide,
+     the step bar, and the coverage record. A view counts as
+     captured when its burst SETTLES with templates banked —
+     the capture's own success message, or its "no new
+     templates were added" outcome (the palm was presented and
+     judged; the bank simply needed nothing more). A refused or
+     failed burst counts nothing and the step stays current.
+     Coverage is presentation state (which views this device
+     has walked through), kept per profile in localStorage; the
+     bank itself — the thing coverage describes — is untouched
+     by it. Profile reads the same record, so the two surfaces
+     always agree. */
+  var GUIDED_STEPS = [
+    { id: 'straight', name: 'Straight', instr: 'Hold your palm flat and straight, facing the camera, fingers together.', rot: 0 },
+    { id: 'tilt-left', name: 'Tilt left', instr: 'Tilt your palm a little to the left, keeping it open and facing the camera.', rot: -18 },
+    { id: 'tilt-right', name: 'Tilt right', instr: 'Tilt your palm a little to the right, keeping it open and facing the camera.', rot: 18 },
+    { id: 'guided', name: 'Guided view', instr: 'Follow the guide outline — centre your palm inside it and hold still.', rot: 0 }
+  ];
+  function guidedCoverage(personId) {
+    try { var all = JSON.parse(localStorage.getItem('biomGuidedViews') || '{}'); return (all && all[personId]) || {}; }
+    catch (e) { return {}; }
+  }
+  function guidedCoverageCount(personId) {
+    var cov = guidedCoverage(personId);
+    return GUIDED_STEPS.filter(function (s) { return !!cov[s.id]; }).length;
+  }
+  function markGuidedView(personId, stepId) {
+    try {
+      var all = JSON.parse(localStorage.getItem('biomGuidedViews') || '{}');
+      if (!all || typeof all !== 'object') all = {};
+      all[personId] = all[personId] || {};
+      all[personId][stepId] = Date.now();
+      localStorage.setItem('biomGuidedViews', JSON.stringify(all));
+    } catch (e) { /* storage full/blocked: coverage display only — the bank is unaffected */ }
+  }
+  function renderCoverage(personId) {
+    var cov = guidedCoverage(personId);
+    var n = GUIDED_STEPS.filter(function (s) { return !!cov[s.id]; }).length;
+    if ($('covCount')) $('covCount').textContent = n + ' of 4';
+    if ($('covBar')) $('covBar').style.transform = 'scaleX(' + (n / 4) + ')';
+    document.querySelectorAll('[data-cov-step]').forEach(function (tile) {
+      var done = !!cov[tile.dataset.covStep];
+      tile.classList.toggle('done', done);
+      var st = tile.querySelector('[data-cov-state]');
+      if (st) st.textContent = done ? 'Captured' : 'Not captured';
+    });
+  }
+  var guided = { active: false, stepIdx: 0, personId: null, poll: null };
+  function guidedReset() {
+    guided.active = false;
+    guided.personId = null;
+    if (guided.poll) { clearInterval(guided.poll); guided.poll = null; }
+    if ($('guidedBar')) $('guidedBar').classList.add('hidden');
+    if ($('topCamwrap')) $('topCamwrap').classList.remove('guided-live');
+    var guideSvg0 = $('topPalmGuide') ? $('topPalmGuide').querySelector('svg') : null;
+    if (guideSvg0) guideSvg0.style.transform = '';
+    if ($('topCapture')) $('topCapture').textContent = 'Run Guided Capture';
+  }
+  function guidedApplyStep() {
+    var step = GUIDED_STEPS[guided.stepIdx];
+    var cov = guidedCoverage(guided.personId);
+    if ($('guidedBar')) $('guidedBar').classList.remove('hidden');
+    if ($('guidedStepLabel')) $('guidedStepLabel').textContent = 'Step ' + (guided.stepIdx + 1) + ' of 4';
+    if ($('guidedViewName')) $('guidedViewName').textContent = step.name;
+    if ($('guidedInstr')) $('guidedInstr').textContent = step.instr;
+    if ($('guidedDots')) $('guidedDots').innerHTML = GUIDED_STEPS.map(function (s, i) {
+      return '<i class="' + (cov[s.id] ? 'done' : (i === guided.stepIdx ? 'on' : '')) + '"></i>';
+    }).join('');
+    var guideSvg = $('topPalmGuide') ? $('topPalmGuide').querySelector('svg') : null;
+    if (guideSvg) guideSvg.style.transform = 'rotate(' + step.rot + 'deg)';
+    if ($('topCapture')) $('topCapture').textContent = 'Capture — ' + step.name;
+    if ($('topCamwrap')) { $('topCamwrap').classList.add('guided-live'); $('topCamwrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  }
+  function guidedStart(personId, fromStepId) {
+    if (!personId || topupBusy || palmScanBusy) return;
+    guided.active = true;
+    guided.personId = personId;
+    var cov = guidedCoverage(personId);
+    if (fromStepId) {
+      guided.stepIdx = Math.max(0, GUIDED_STEPS.findIndex(function (s) { return s.id === fromStepId; }));
+    } else {
+      var firstOpen = GUIDED_STEPS.findIndex(function (s) { return !cov[s.id]; });
+      guided.stepIdx = firstOpen === -1 ? 0 : firstOpen;
+    }
+    guidedApplyStep();
+    toast('Guided capture — ' + GUIDED_STEPS[guided.stepIdx].name + '. Position your palm, then tap Capture.');
+  }
+  function guidedCaptureStep() {
+    if (!guided.active || topupBusy || palmScanBusy) return;
+    var step = GUIDED_STEPS[guided.stepIdx];
+    var personId = guided.personId;
+    runTopupCapture();
+    var waited = 0;
+    if (guided.poll) clearInterval(guided.poll);
+    guided.poll = setInterval(function () {
+      waited += 400;
+      if (!guided.active) { clearInterval(guided.poll); guided.poll = null; return; }
+      var settled = !topupBusy && !moneyCommitBusy && $('topMsg').innerHTML !== '';
+      if (!settled && waited < 150000) return;
+      clearInterval(guided.poll); guided.poll = null;
+      if (!settled) return; // timed out watching: the step stays current; the capture's own message stands
+      var html = $('topMsg').innerHTML;
+      var counted = html.indexOf('class="success"') !== -1 || html.indexOf('No new templates were added') !== -1;
+      if (!counted) { toast('That view was not captured — ' + step.name + ' stays current. Try again.'); return; }
+      markGuidedView(personId, step.id);
+      renderCoverage(personId);
+      var cov = guidedCoverage(personId);
+      var next = GUIDED_STEPS.findIndex(function (s) { return !cov[s.id]; });
+      if (next === -1) {
+        guidedReset();
+        toast('All four views captured — palm coverage 4 of 4.');
+      } else {
+        guided.stepIdx = next;
+        guidedApplyStep();
+        toast(step.name + ' captured — next: ' + GUIDED_STEPS[next].name + '.');
+      }
+    }, 400);
+  }
+
   function settleCaptureReload() { moneyCommitBusy = false; checkPendingSwReload(); }
-  /* ================= v85: enrolment self-check =================
-     THE CORE FIX. Banking (bankCapturedPalm) proves the burst's
-     frames agree with each other; it never proved the banked
-     profile can match a FRESH presentation of the same palm —
-     the gap a 2026-11-28 enrolment (TSG-BIO-2843) fell through:
-     banked in 2.4 s, passed the topup banking guard twice, then
-     matched nothing ever again. Now, immediately after a NEW
-     enrolment banks (this flow only — never topup, never the
-     re-registration replace path, which has its own guard), the
-     wizard asks for the same palm once more and runs the REAL
-     streamed verify (streamVerifyPalm) against the just-banked
-     profile, judged by its PLAIN fused verdict — the same
-     judgement a loyalty/identify scan uses. strictMoney is NOT
-     applied: the self-check's question is "can this bank match
-     this palm at all", not "may money move" — the money rule's
-     two-frame + impostor-margin demands would fail banks that
-     verify perfectly well for identification, and no money is
-     at stake in a confirmation scan.
-       PASS  -> enrolment completes (finishEnrollment) with the
-                confirmation stated on the Done screen.
-       FAIL  -> the user is told plainly, on the spot, and can
-                capture the palm again (runPalmCapture — the
-                existing machinery, duplicate guard and all,
-                replacing the in-memory bank before any person
-                exists) or keep the enrolment and finish: the
-                profile is then marked bankHealth.weak so My
-                Account / Registry guide them to Strengthen.
-                Nothing is ever deleted or silently kept
-                unmarked.
-       SKIP / CANCEL -> the enrolment still completes (a cancel
-                never wedges the wizard and never un-banks
-                anything), marked self-check-skipped so the
-                Strengthen guidance follows the profile.
-     The scan is recorded like other scans: a local log row and,
-     once the person exists, a Sync.noteScan of kind 'verify'
-     (an existing kind in the frozen schema) whose result rides
-     the existing result field's value space: 'Self-Check
-     Verified' / 'Self-Check Denied'. A skipped or stopped
-     self-check ran no scan, so it writes no scan record — only
-     the local log line in finishEnrollment. */
-  var selfCheckBusy = false;
+  /* ================= v97: enrolment self-check REMOVED =================
+     The v85 confirm scan (a second streamed verify between
+     banking and completion) is REMOVED from the enrolment path
+     by the Chairman's ruling of 2026-11-29 19:23: "কনফার্ম
+     স্ক্যান দরকার নেই... strengthening করায়ে নিবে" — no
+     confirmation scan is needed after registration, because
+     the in-dashboard Strengthen page already covers
+     strengthening. Registration now completes at banking
+     (bankCapturedPalm calls advanceFrom('palm') directly).
+     What remains of v85: the within-burst holdout (evidence in
+     the enrolment log row, computed at banking) and the
+     bankHealth mark READER (B.personBankWeak guidance for
+     pre-v97 profiles that carry the mark). No new enrolment
+     can acquire the mark, and no verify/matching code changed.
+     The within-burst holdout text helper follows. */
   function holdoutMeasuredText(h) {
     if (!h) return 'Within-burst holdout: not computed.';
     if (!h.checked) return 'Within-burst holdout: no non-picked usable burst frame was available to score, so the holdout is unchecked (no signal).';
     return 'Within-burst holdout: burst frame ' + h.frameIndex + ' (not one of the banked picks) scored EDCC ' + (typeof h.edccScore === 'number' ? h.edccScore.toFixed(3) : 'n/a') + ' (bar ' + B.PALMPRINT_THRESHOLD + ') / PalmNet ' + (typeof h.neuralScore === 'number' ? h.neuralScore.toFixed(3) : 'n/a') + ' (bar ' + B.PALMNET_THRESHOLD + ') against the banked templates — fused verdict ' + (h.verified ? 'VERIFIED' : 'NOT verified') + '.';
   }
-  function renderSelfCheck(state) {
-    var el = $('palmSelfCheck');
-    if (!el) return;
-    if (state === 'hidden') { el.classList.add('hidden'); el.innerHTML = ''; return; }
-    el.classList.remove('hidden');
-    if (state === 'offered') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">One more scan — confirm your palm works</div>' +
-        '<div class="diagrow">Your palm is banked. Now show the <b>same palm</b> once more, the way you would at a shop counter. This confirmation scan proves the banked palm can actually be recognised — if it cannot, you will be told here and can capture the palm again straight away, instead of finding out later when a scan fails.</div>' +
-        '<div style="margin-top:10px"><button class="btn primary" id="selfCheckScan">Scan to confirm</button> <button class="btn" id="selfCheckSkip">Skip for now</button></div></div>';
-      $('selfCheckScan').onclick = runEnrolSelfCheck;
-      $('selfCheckSkip').onclick = skipEnrolSelfCheck;
-    } else if (state === 'checking') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">Checking your palm…</div>' +
-        '<div class="diagrow">Show the same palm to the camera and hold it steady. The scan running now is the ordinary palm scan, judged exactly as a normal recognition scan is judged.</div></div>';
-    } else if (state === 'passed') {
-      el.innerHTML = '<div class="success">Confirmation passed — this palm matches the bank just enrolled.</div>';
-    } else if (state === 'failed') {
-      el.innerHTML = '<div class="diagpanel"><div class="diagtitle">This enrolment did not confirm</div>' +
-        '<div class="diagrow">The palm just enrolled <b>did not match</b> its own confirmation scan. Kept as it is, everyday scans of this palm would likely fail the same way. You can capture the palm again now — a fresh capture replaces this bank before anything is saved — or keep this enrolment and finish; if you keep it, this profile will carry a reminder to Strengthen the palm (Add Angles) from My Account, which is the usual fix.</div>' +
-        '<div style="margin-top:10px"><button class="btn primary" id="selfCheckRecapture">Capture my palm again</button> <button class="btn" id="selfCheckKeep">Keep this enrolment and finish</button></div></div>';
-      $('selfCheckRecapture').onclick = recaptureEnrolPalm;
-      $('selfCheckKeep').onclick = skipEnrolSelfCheck;
-    }
-  }
-  function beginEnrolSelfCheck() {
-    renderSelfCheck('offered');
-    startPalmCamera(); // the confirmation scan runs on this step's camera, exactly like the capture did
-  }
-  function runEnrolSelfCheck() {
-    if (selfCheckBusy || !enroll.palm) return;
-    selfCheckBusy = true;
-    Research.clearBuffer(); // v85: a fresh scan starts with an empty research buffer, as a fresh capture does (the tapFrame consent gates inside the stream are unchanged)
-    renderSelfCheck('checking');
-    var control = { cancelled: false, onFrame: function (info) { var fr = enrolSession.frame({ hasHand: info.hasHand, pose: info.pose }); enrolInds.update(info, fr); } };
-    enrollControl = control; // the wizard's existing cancel handle: leaving the enrol page cancels this scan exactly like a capture
-    enrolSession.enter();
-    enrolInds.reset();
-    setSurfacePill('e', 'Scanning');
-    var probe = { id: '', name: enroll.details ? enroll.details.name : '', palmProfile: enroll.palm };
-    streamVerifyPalm($('palmVideo'), $('palmStatus'), probe, [], null, function () {}, control).then(function (out) {
-      selfCheckBusy = false;
-      setSurfacePill('e', 'Ready');
-      if (out.stopped) {
-        // Cancel: never wedges, never un-banks. The enrolment
-        // completes, marked so Strengthen guidance follows it.
-        enrollSelfCheck = { ran: true, verified: false, stopped: true, edcc: null, neural: null };
-        enrollBankWeak = { weak: true, reason: 'self-check-skipped', ts: Date.now() };
-        finishEnrolSelfCheck();
-        return;
-      }
-      var verified = !!(out.r && out.r.verified);
-      enrollSelfCheck = {
-        ran: true, verified: verified,
-        edcc: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : (out.r && typeof out.r.similarity === 'number' ? out.r.similarity : null),
-        neural: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : (out.r && typeof out.r.neuralScore === 'number' ? out.r.neuralScore : null)
-      };
-      if (verified) {
-        // The stronger evidence wins: a bank that just matched a
-        // fresh presentation is NOT marked weak, even when the
-        // single-frame holdout read low (the holdout stays in
-        // the enrolment log as evidence, nothing more).
-        enrollBankWeak = null;
-        renderSelfCheck('passed');
-        Snd.chime();
-        finishEnrolSelfCheck();
-      } else {
-        enrollBankWeak = { weak: true, reason: 'self-check-failed', ts: Date.now() };
-        renderSelfCheck('failed');
-        Snd.buzz();
-      }
-    }).catch(function () {
-      selfCheckBusy = false;
-      setSurfacePill('e', 'Ready');
-      enrollSelfCheck = { ran: true, verified: false, error: true, edcc: null, neural: null };
-      enrollBankWeak = { weak: true, reason: 'self-check-failed', ts: Date.now() };
-      renderSelfCheck('failed');
-      Snd.buzz();
-    });
-  }
-  function skipEnrolSelfCheck() {
-    if (!enrollSelfCheck || !enrollSelfCheck.ran) {
-      enrollSelfCheck = { ran: false, verified: false, edcc: null, neural: null };
-      enrollBankWeak = { weak: true, reason: 'self-check-skipped', ts: Date.now() };
-    }
-    // From the FAILED state the mark already reads
-    // self-check-failed; skipping there keeps it.
-    finishEnrolSelfCheck();
-  }
-  function recaptureEnrolPalm() {
-    // A fresh capture through the existing machinery: the
-    // in-memory bank is discarded (no person exists yet, so
-    // nothing stored is touched), and Scan Palm runs the full
-    // capture + duplicate guard + banking + self-check again.
-    renderSelfCheck('hidden');
-    enroll.palm = null;
-    enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null;
-    $('palmMsg').innerHTML = '';
-    $('palmCapture').disabled = false;
-    startPalmCamera();
-    $('palmStatus').textContent = 'Capture your palm again — show one open palm, fingers spread, in good light, hold it steady, then tap Scan Palm.';
-  }
-  function finishEnrolSelfCheck() {
-    renderSelfCheck('hidden');
-    Cam.stop();
-    advanceFrom('palm');
-  }
-
   function runPalmCapture() {
     if (palmScanBusy) return;
     if (!enroll.details) return;
@@ -6967,6 +6993,17 @@
          set.) */
       var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
       var bankEmbedsPromise = PalmNet.embedRois(pickRois);
+      /* v97 (enrolment speed): the within-burst holdout frame is
+         chosen and its embedding started HERE, alongside the bank
+         embeds — not inside bankCapturedPalm after the bank
+         embeds have resolved, where it used to add a whole
+         serial embed round-trip to the end of banking. The
+         holdout frame, its check and its bars are unchanged;
+         only the embedding's start moves earlier (and on the
+         common path it is already cached from the burst-time
+         speculative embed in recordBurstAnalysed). */
+      var holdoutFrame = B.burstHoldoutFrame(res.results, sel);
+      var holdoutEmbPromise = holdoutFrame ? PalmNet.embedRois([holdoutFrame.roi]) : Promise.resolve([]);
       /* v80 Seat 1 fix: the chain is RETURNED and CAUGHT — a
          storage failure here must never wedge enrolment with
          the button disabled and the reload unsettled; the
@@ -7025,14 +7062,14 @@
         }
         /* v85: WITHIN-BURST HOLDOUT — score one non-picked burst
            frame against the bank just built (B.burstHoldoutCheck;
-           the frame's PalmNet embedding is computed here, from
-           data already in hand — no extra camera time). The
-           result is evidence only: it rides the success text
-           below and the enrolment's log row, and feeds the
-           weak-bank signal if the self-check never confirms. */
-        var holdoutFrame = B.burstHoldoutFrame(res.results, sel);
-        var holdoutEmbP = holdoutFrame ? PalmNet.embedRois([holdoutFrame.roi]) : Promise.resolve([]);
-        return holdoutEmbP.then(function (hembs) {
+           the frame's PalmNet embedding is computed from data
+           already in hand — no extra camera time). The result
+           is evidence only: it rides the success text below and
+           the enrolment's log row. v97: the holdout frame is
+           picked and its embedding started beside the bank
+           embeds above (holdoutEmbPromise), not here — the
+           check itself, its frame and its bars are unchanged. */
+        return holdoutEmbPromise.then(function (hembs) {
           enrollHoldout = B.burstHoldoutCheck(holdoutFrame, enroll.palm, (hembs || []).filter(function (e) { return !!e; }));
           Cam.stop();
           $('palmStatus').textContent = 'Palm captured.';
@@ -7045,12 +7082,15 @@
           $('palmMsg').innerHTML = '<div class="success">Palm enrolled in ' + (res.elapsedMs / 1000).toFixed(1) + ' s: one 900 ms burst (' + res.burst.frames + ' frames) banked ' + sel.codes.length + ' palmprint templates (bit-packed EDCC — the palm\'s own print pattern), and passive liveness passed (natural micro-shift ' + (res.burst.liveness.microShift * 100).toFixed(1) + '% across the burst).' + esc(neuralNote) + esc(handNote) + ' ' + esc(holdoutMeasuredText(enrollHoldout)) + '</div>';
           Snd.chime();
           Snd.speak('Palm captured');
-          /* v85: the enrolment does NOT complete yet — the
-             self-check runs first (see the v85 block above
-             runPalmCapture). advanceFrom('palm') is reached only
-             through finishEnrolSelfCheck / the self-check's own
-             outcomes. */
-          beginEnrolSelfCheck();
+          /* v97 (Chairman's ruling, 2026-11-29 19:23 —
+             "কনফার্ম স্ক্যান দরকার নেই... strengthening করায়ে
+             নিবে"): the v85 self-check no longer sits between
+             banking and completion. Registration COMPLETES at
+             banking: the in-dashboard Strengthen page already
+             covers strengthening, so no confirm scan is asked
+             for here. advanceFrom('palm') runs exactly as it
+             did through the self-check's own finish path. */
+          advanceFrom('palm');
           settleCaptureReload(); // v71: enrolment outcome fully applied
         });
       });
@@ -7852,26 +7892,27 @@
       : { verified: false, personId: null };
   }
 
-  /* v60 WALLET ENTRY (the Chairman's direct order, 2026-11-25:
-     "entering our own wallet no need scan"): entry is NOT a
-     scan and NOT a security gate. The wallet belongs to a
-     profile enrolled on this device; resolveWalletEntry names
-     the profile entry should open — the only enrolled profile,
-     or the one already open this session — and returns null
-     when entry must show the tap-to-choose picker (several
-     profiles) or the enrolment pointer (none). No camera is
-     started, no verdict is produced and no scan record is
-     queued by entry: records come only from judged scans.
-     The palm still authorises every money movement (Add
-     Money, Send Money, Biom Pay) — those scans are untouched. */
+  /* WALLET ENTRY — v96 (the Chairman's order, 2026-11-29: the
+     approved design wins over the v60 ruling): entry IS a palm
+     scan — Palm Scan to Enter. resolveWalletEntry now names
+     only the profile whose wallet is already open THIS session
+     (opened by a passed entry scan, by a completed enrolment,
+     or — for a blocked profile — by the view-only tap the
+     frozen block rules require); it never auto-opens a profile
+     on its own. With no session it returns null and the wallet
+     page shows the Scan to Enter picker. The entry scan itself
+     is openEntryScan below: the plain fused verdict (the
+     strict money rule still belongs to money movements only),
+     judged and recorded as a 'verify' scan. The v60 history is
+     kept in one line: at v60–v95 entry was a tap with no scan;
+     the Chairman's 2026-11-29 design order replaced it. */
   function resolveWalletEntry(people) {
     if (walletSessionId) {
       var open = people.find(function (p) { return p.id === walletSessionId; });
       if (open) return open;
       walletSessionId = null;
     }
-    var withPalm = people.filter(function (p) { return personHasMethod(p); });
-    return withPalm.length === 1 ? withPalm[0] : null;
+    return null;
   }
   function renderWallet() {
     if (walletControl) walletControl.cancelled = true; // v43: re-rendering the wallet supersedes any scan still running for it
@@ -7881,6 +7922,12 @@
       var me = walletSessionPerson();
       $('walletLocked').classList.toggle('hidden', !!me);
       $('walletHome').classList.toggle('hidden', !me);
+      /* NAV-COUNT (Chairman's order, 2026-11-29 13:42): the
+         session state is mirrored onto the body so the CSS can
+         keep the bottom bar off every pre-entry screen and on
+         every in-session screen, deterministically. Every open
+         and close path funnels through this render. */
+      document.body.classList.toggle('session-open', !!me);
       $('walletAdd').classList.add('hidden');
       /* v71: walletPay joins the sheets closed on returning
          home — pre-v71 it stayed open under the home view
@@ -7890,38 +7937,69 @@
       walletScanCtx = null;
       if (me) { renderWalletHome(me); updateInboxBadge(); return; }
       renderWalletProfiles(people);
+      /* v96: the picker's blocked routing reads the sync
+         engine's blocked set, which loads asynchronously — on
+         a cold start the first picker render can precede it.
+         When the set lands, re-render the picker (only while
+         it is still the locked view) so a blocked profile's
+         card carries its view-only routing and copy from the
+         moment the device actually knows. */
+      try {
+        Sync.ensureBlockedIds().then(function () {
+          if (!walletSessionId && !$('walletLocked').classList.contains('hidden')) renderWalletProfiles(walletPeopleCache);
+        });
+      } catch (e) {}
       updateInboxBadge();
     });
   }
-  /* v60: the profile list on the closed wallet is a plain
-     tap-to-choose picker — name, Biom ID and registered hand;
-     tapping a card opens that wallet directly. It is not
-     dressed as a security check and runs no scan: the palm
-     is asked for when money moves, not when a wallet opens. */
-  function renderWalletProfiles(people) {
-    /* v64 (Seat 1 L-1): the static skeleton retires the moment real
-       content renders — the chooser is never a blank frame. */
-    var skel = $('walletProfilesSkeleton');
-    if (skel) skel.classList.add('hidden');
-    var withPalm = people.filter(function (p) { return personHasMethod(p); });
-    $('walletProfiles').innerHTML = withPalm.length
-      ? withPalm.map(function (p) {
-          var hand = B.palmProfileHand(p.palmProfile);
-          return '<button class="profilecard" data-open-wallet="' + esc(p.id) + '"><span class="pc-name">' + esc(p.name) + '</span><span class="pc-id">' + esc(p.id) + '</span><span class="pc-sub">Tap to open this wallet' + (hand ? ' · ' + (hand === 'left' ? 'Left' : 'Right') + ' palm registered' : '') + '</span></button>';
-        }).join('')
-      : '<p class="sub" style="margin:0">No palm is registered on this device yet. Register a palm first — registration issues the Biom ID and creates the wallet automatically.</p>';
-    document.querySelectorAll('[data-open-wallet]').forEach(function (b) {
-      b.addEventListener('click', function () { openWalletDirect(b.dataset.openWallet); });
-    });
-  }
-  /* v60: open the tapped profile's wallet — session only.
-     No camera, no scan, no record: entry is a tap. */
-  function openWalletDirect(personId) {
+  /* v96 PALM SCAN TO ENTER (the Chairman's order, 2026-11-29):
+     the design's entry. The shared wallet scan card verifies
+     the chosen profile's own palm under the plain fused
+     verdict — the same judgement the quick verify and the
+     enrolment self-check use; the strict money rule is NOT
+     applied (it belongs to money movements). A pass opens the
+     wallet; a failure stays on the card with its diagnosis
+     and guidance and Scan live for a retry — there is no
+     separate failure page. The scan is judged and recorded
+     (kind 'verify', an existing kind in the frozen schema).
+     A blocked profile never reaches this card: showWalletScan
+     itself refuses blocked accounts (v79), and the picker
+     routes blocked profiles to the view-only tap instead. */
+  function openEntryScan(personId) {
     var person = walletPeopleCache.find(function (p) { return p.id === personId; });
     if (!person) return;
-    walletSessionId = personId;
-    hideWalletScan();
-    renderWallet();
+    showWalletScan({
+      title: 'Palm Scan to Enter',
+      syncKind: 'verify',
+      prompt: 'Welcome back, ' + person.name + ' — scan your registered palm to open your wallet. Only the palm registered to this profile opens it.',
+      run: function () {
+        return DB.all('people').then(function (people) {
+          var fresh = people.find(function (p) { return p.id === personId; }) || person;
+          /* v97 (Chairman's scan-fix order, 2026-11-29): never
+             stream against a bank the matcher cannot read. The
+             scan would grind to its cap behind the anti-spoof
+             and liveness exits and could end on a "spoofing" or
+             "fake" verdict that says nothing about the real
+             problem. State the real reason plainly instead —
+             the same words the engine itself uses — and stop.
+             No gate, bar or threshold is touched. */
+          if (!personHasMethod(fresh)) { walletScanFailed({ fail: B.palmprintProfileFailReason(fresh.palmProfile) }); return; }
+          return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, people, null, function () {}, walletControl).then(function (out) {
+            var auth = authFromVerify(out, fresh.id);
+            if (!auth.verified) { walletScanFailed(out); return; }
+            scanTimerStop('w'); // v74: freeze first, so the record stamps the shown total
+            Sync.noteScan({ kind: 'verify', profileName: fresh.name, biomId: fresh.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Verified' });
+            walletSessionId = fresh.id;
+            hideWalletScan();
+            try { window.scrollTo(0, 0); } catch (e) {} // v96: entering a wallet starts at its top
+            return renderWallet().then(function () {
+              $('wHomeMsg').innerHTML = '<div class="success">Welcome back, ' + esc(fresh.name) + ' — your palm opened your wallet.<br>Scanned in ' + ScanTimers.w.elapsedText() + '.</div>';
+              Snd.chime();
+            });
+          });
+        });
+      }
+    });
   }
   /* v52: the balance card's hide/show eye is a view preference
      for this session only — the stored balance never changes. */
@@ -7976,30 +8054,14 @@
        record, like everything else on this page. */
     if ($('wHomeGreet')) {
       var hrNow = new Date().getHours();
-      var greetWord = hrNow < 12 ? 'Good morning' : hrNow < 17 ? 'Good afternoon' : 'Good evening';
-      $('wHomeGreet').innerHTML = greetWord + ', <b>' + esc(me.name) + '</b>';
+      var greetWord = hrNow < 12 ? tr('greetMorning', 'Good morning') : hrNow < 17 ? tr('greetAfternoon', 'Good afternoon') : tr('greetEvening', 'Good evening');
+      $('wHomeGreet').innerHTML = '<span class="greet-word">' + greetWord + '</span><span class="greet-name">' + esc(me.name) + '</span>';
     }
-    if ($('wFactId')) $('wFactId').textContent = me.id;
-    if ($('wFactPalm')) {
-      var factHand = B.palmProfileHand(me.palmProfile);
-      $('wFactPalm').textContent = personHasMethod(me)
-        ? (factHand === 'left' ? 'Left palm registered' : factHand === 'right' ? 'Right palm registered' : 'Palm registered')
-        : 'No palm registered';
-    }
-    if ($('wFactPhone')) $('wFactPhone').textContent = me.phone || 'No phone number recorded';
-    var linkRows = w.linkedAccounts.map(function (a) {
-      return '<div class="linkrow"><span class="brandchip ' + brandChipClass(a.type) + '">' + esc(String(a.type || '?').charAt(0)) + '</span>' +
-        '<div class="lr-main"><div class="lr-name">' + esc(a.type) + '</div><div class="lr-sub">' + esc(a.label) + '</div></div>' +
-        '<span class="badge ok">Linked</span></div>';
-    });
-    if (me.walletProvider) {
-      linkRows.push('<div class="linkrow"><span class="brandchip pay"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></span>' +
-        '<div class="lr-main"><div class="lr-name">' + esc(me.walletProvider) + ' — Biom Pay</div><div class="lr-sub">' + esc(B.maskWalletNumber(me.walletNumber)) + '</div></div>' +
-        '<span class="badge ok">Linked</span></div>');
-    }
-    $('wHomeAccounts').innerHTML = linkRows.length
-      ? linkRows.join('')
-      : '<p class="sub" style="margin:0">No wallet linked yet — Add Money will ask you to link a funding account.</p>';
+    /* v96: the design's Wallet Home carries no facts card and
+       no linked-wallets card — Biom ID, palm and phone live on
+       Profile, linked wallets on Profile → Linked Wallets. The
+       rows are rendered there (renderAccount) from this same
+       record; brandChipClass still serves them. */
     var downArrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13m0 0 5-5m-5 5-5-5"/></svg>';
     var upArrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7m0 0 5 5m-5-5-5 5"/></svg>';
     var stmtDesc = w.statement.slice().reverse();
@@ -8007,14 +8069,14 @@
       var meta = '<div class="ar-meta">' + esc(fmtTime(e.ts)) + ' · Ref ' + esc(e.ref) + ' · Balance after: ' + fmtBDT(e.balanceAfter) + '</div>';
       var open = ' data-act-idx="' + actIdx + '" tabindex="0" role="button" aria-label="Show activity detail"';
       if (e.kind === 'add') {
-        return '<div class="actrow"' + open + '><span class="acticon in">' + downArrow + '</span><div class="ar-main"><div class="ar-title">Money added (demo)</div><div class="ar-meta">From ' + esc(e.accountType) + ' — ' + esc(e.accountLabel) + '</div>' + meta + '</div><div class="amt in num">+ ' + fmtBDT(e.amount) + '</div></div>';
+        return '<div class="actrow"' + open + '><span class="acticon in">' + downArrow + '</span><div class="ar-main"><div class="ar-title">Money added (demo)</div><div class="ar-meta">From ' + esc(e.accountType) + ' — ' + esc(e.accountLabel) + '</div>' + meta + '</div><div class="ar-right"><div class="amt in num">+ ' + fmtBDT(e.amount) + '</div><span class="badge ok">Success</span></div></div>';
       }
       if (e.kind === 'send') {
-        return '<div class="actrow"' + open + '><span class="acticon out">' + upArrow + '</span><div class="ar-main"><div class="ar-title">Sent (demo)</div><div class="ar-meta">To ' + esc(e.counterpartyName) + ' (' + esc(e.counterpartyId) + ')</div>' + meta + '</div><div class="amt out num">− ' + fmtBDT(e.amount) + '</div></div>';
+        return '<div class="actrow"' + open + '><span class="acticon out">' + upArrow + '</span><div class="ar-main"><div class="ar-title">Sent (demo)</div><div class="ar-meta">To ' + esc(e.counterpartyName) + ' (' + esc(e.counterpartyId) + ')</div>' + meta + '</div><div class="ar-right"><div class="amt out num">− ' + fmtBDT(e.amount) + '</div><span class="badge ok">Success</span></div></div>';
       }
-      return '<div class="actrow"' + open + '><span class="acticon in">' + downArrow + '</span><div class="ar-main"><div class="ar-title">Received (demo)</div><div class="ar-meta">From ' + esc(e.counterpartyName) + ' (' + esc(e.counterpartyId) + ')</div>' + meta + '</div><div class="amt in num">+ ' + fmtBDT(e.amount) + '</div></div>';
+      return '<div class="actrow"' + open + '><span class="acticon in">' + downArrow + '</span><div class="ar-main"><div class="ar-title">Received (demo)</div><div class="ar-meta">From ' + esc(e.counterpartyName) + ' (' + esc(e.counterpartyId) + ')</div>' + meta + '</div><div class="ar-right"><div class="amt in num">+ ' + fmtBDT(e.amount) + '</div><span class="badge ok">Success</span></div></div>';
     }).join('');
-    $('wHomeStatement').innerHTML = rows || '<p class="sub" style="margin:0">No activity yet — add or send demo money and it will appear here.</p>';
+    $('wHomeStatement').innerHTML = rows || '<p class="sub" style="margin:0">No transactions yet.</p>';
     /* v66: Activity list–detail on desktop — selecting a record
        fills the inspector panel beside the list; on mobile the
        rows keep today's behaviour (no panel, no navigation). */
@@ -8169,8 +8231,13 @@
       $('wScanStart').disabled = true;
       return;
     }
+    /* Fresh design (Chairman's order, 2026-11-29): the camera
+       starts OFF. Showing the card never starts it — the user
+       turns the camera on with the Start Camera button, and
+       the scan itself still begins only on the Scan tap (the
+       v58 manual-scan rule, unchanged). */
     $('wScanStart').disabled = false;
-    startWalletCamera();
+    $('wScanStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Scan.';
   }
   /* v79 (seat review): the single blocked test for every
      wallet camera/scan entry point — the card, Start Camera,
@@ -8561,45 +8628,104 @@
     renderWallet();
   });
 
-  /* v60: the two wallet-open scan routes that stood here
-     (the generic 1:N identify and the per-profile 1:1 verify)
-     are REMOVED — wallet entry is no longer a scan at all.
-     Entry lives in renderWallet / resolveWalletEntry /
-     openWalletDirect above: one enrolled profile opens
-     directly, several show the tap-to-choose picker, none
-     points at enrolment. The v50 history is worth keeping
-     in one line: the strict money rule never belonged on
-     entry either — it stays on the three money-moving
-     authorisations only (Add Money, Send Money sender
-     authorisation, terminal Biom Pay), and those scans,
-     plus the Send receiver identify and quick verify, keep
-     using the shared wallet scan card exactly as before.
-     Entry queues no 'wallet-open' scan record any more;
-     the sync engine still accepts the kind (old records
-     already on the server keep it) — it simply has no
-     producer left in the app. */
+  /* v96: the profile list on the closed wallet is the Scan to
+     Enter picker — name, Biom ID and registered hand; tapping
+     a card opens the entry scan for that profile, and only
+     that profile's own palm opens the wallet. A BLOCKED
+     profile is the one exception, and it is the frozen block
+     rules (not convenience) that make it: a blocked account
+     may not run any scan at all (v79), yet must still enter
+     and view its wallet with the block and its reason shown
+     (v89) — so its card opens the view-only wallet directly
+     and says so on its face. */
+  function renderWalletProfiles(people) {
+    /* v64 (Seat 1 L-1): the static skeleton retires the moment real
+       content renders — the chooser is never a blank frame. */
+    var skel = $('walletProfilesSkeleton');
+    if (skel) skel.classList.add('hidden');
+    var withPalm = people.filter(function (p) { return personHasMethod(p); });
+    $('walletProfiles').innerHTML = withPalm.length
+      ? withPalm.map(function (p) {
+          var hand = B.palmProfileHand(p.palmProfile);
+          var blocked = false;
+          try { blocked = !!Sync.isBlocked(p.id) || (Sync.state().blocked && Sync.state().blockedBiomId === p.id); } catch (e) { blocked = false; }
+          var sub = blocked
+            ? 'Blocked — tap to view your wallet (view only)'
+            : 'Tap, then scan your palm to enter' + (hand ? ' · ' + (hand === 'left' ? 'Left' : 'Right') + ' palm registered' : '');
+          return '<button class="profilecard" data-open-wallet="' + esc(p.id) + '" data-blocked="' + (blocked ? '1' : '') + '"><span class="pc-name">' + esc(p.name) + '</span><span class="pc-id">' + esc(p.id) + '</span><span class="pc-sub">' + esc(sub) + '</span></button>';
+        }).join('')
+      : '<p class="sub" style="margin:0">' + (people.some(function (p) { return B.palmprintProfileFormat(p.palmProfile) === 'legacy'; })
+        ? 'Palm re-scan needed: your palm was enrolled in the previous template format, which this scanner cannot read. Re-scan it from the owner Registry (Re-scan Palm) — or reset this device in Settings and register again.'
+        : 'No palm is registered on this device yet. Register your palm first.') + '</p>';
+    document.querySelectorAll('[data-open-wallet]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.blocked === '1') { openWalletDirect(b.dataset.openWallet); return; }
+        openEntryScan(b.dataset.openWallet);
+      });
+    });
+  }
+  /* Open a wallet WITHOUT a scan — used only where a scan is
+     not the gate: a just-completed enrolment (registration
+     itself authenticated the palm) and a blocked profile's
+     view-only entry (v79/v89 above). Session only. */
+  function openWalletDirect(personId) {
+    var person = walletPeopleCache.find(function (p) { return p.id === personId; });
+    if (!person) return;
+    walletSessionId = personId;
+    hideWalletScan();
+    try { window.scrollTo(0, 0); } catch (e) {} // v96: entering a wallet starts at its top, wherever the picker tap happened
+    renderWallet();
+  }
+  /* Entry history, kept in one place: at v50–v59 wallet entry
+     was a scan; at v60 (Chairman's order, 2026-11-25) it became
+     a tap with no scan and no record; at v96 (Chairman's
+     order, 2026-11-29 — the approved design) Palm Scan to
+     Enter returned as openEntryScan above: a per-profile 1:1
+     verify on the shared wallet scan card, judged and
+     recorded as kind 'verify'. The strict money rule never
+     belonged on entry in any era — it stays on the
+     money-moving authorisations only (Add Money, Biom Pay,
+     terminal Biom Pay), which keep using the shared card
+     exactly as before. No 'wallet-open' sync kind is produced:
+     entry rides the existing 'verify' kind. */
   function closeWalletSession() {
+    var wasOpen = !!walletSessionId;
     walletSessionId = null;
     Cam.stop();
-    // v60: closing returns to the entry state renderWallet
-    // resolves — the picker when several profiles are
-    // enrolled (a real switch), the enrolment pointer when
-    // none are. With exactly one profile there is nothing
-    // to switch to and no lock to return to: the only wallet
-    // simply stays the open one, so no 'closed' toast lies
-    // about it.
-    var withPalm = walletPeopleCache.filter(function (p) { return personHasMethod(p); });
+    /* v96: closing locks — entry is Palm Scan to Enter now, so
+       the closed wallet returns to the Scan to Enter picker
+       (or the enrolment pointer when no palm is registered),
+       for one profile exactly as for several. The v60
+       single-profile exception retired with tap entry. */
     renderWallet();
-    if (withPalm.length !== 1) toast('Wallet closed.');
+    if (wasOpen) toast('Wallet closed.');
   }
   $('wCloseWallet').addEventListener('click', closeWalletSession);
 
-  /* Add Money: amount -> funding account -> OWN palm authorises. */
-  function renderAddAccounts(me, selectedId) {
+  /* Add Money — v96 (Chairman's order, 2026-11-29): the design's
+     flow — amount -> OWN palm authorises -> money added. There
+     is NO payment-method picker on this sheet: the money comes
+     from the wallet's first linked funding account (the design's
+     "added automatically"), and linking lives on Profile →
+     Linked Wallets, where it always belonged. The money path
+     itself is untouched: the same walletApplyAddMoney on the
+     same real account record, under the same strict-money palm
+     authorisation. With no funding account linked the sheet
+     says so plainly and points at Profile — nothing is faked. */
+  function renderAddFromLine(me) {
     var w = B.walletEnsurePerson(me).wallet;
-    $('wAddAccountSelect').innerHTML = w.linkedAccounts.length
-      ? w.linkedAccounts.map(function (a) { return '<option value="' + esc(a.id) + '"' + (a.id === selectedId ? ' selected' : '') + '>' + esc(a.type) + ' — ' + esc(a.label) + '</option>'; }).join('')
-      : '<option value="">No funding account linked yet — add one below</option>';
+    var first = w.linkedAccounts[0] || null;
+    var scanBtn = document.getElementById('wAddScan');
+    if (first) {
+      $('wAddFromLine').textContent = 'From ' + first.type + ' — ' + first.label + ' (your linked funding account, set on Profile → Linked Wallets).';
+      $('wAddNoAccount').classList.add('hidden');
+      if (scanBtn) scanBtn.disabled = false;
+    } else {
+      $('wAddFromLine').textContent = '';
+      $('wAddNoAccount').classList.remove('hidden');
+      if (scanBtn) scanBtn.disabled = true;
+    }
+    return first;
   }
   /* v64 (Seat 3 R-UX2 + Seat 1 M-3): projected post-transaction
      balance on the amount screens — display-only arithmetic from the
@@ -8630,27 +8756,24 @@
     $('wAddBalance').textContent = fmtBDT(B.walletEnsurePerson(me).wallet.balance);
     projBase.add = B.walletEnsurePerson(me).wallet.balance;
     updateProjected('wAddAmount', 'wAddProjected', 'add', 1);
-    renderAddAccounts(me, null);
+    renderAddFromLine(me);
   });
   $('wAddBack').addEventListener('click', function () { renderWallet(); });
-  $('wLinkAccount').addEventListener('click', function () {
-    var me = walletSessionPerson();
-    if (!me) return;
-    var res = B.walletAddLinkedAccount(me, $('wAddType').value, $('wAddLabel').value, Date.now());
-    if (!res.ok) { $('wAddMsg').innerHTML = '<div class="error">' + esc(res.error) + '</div>'; return; }
-    DB.put('people', res.person).then(function () { return loadWalletPeople(); }).then(function () {
-      renderAddAccounts(walletSessionPerson(), res.account.id);
-      $('wAddLabel').value = '';
-      $('wAddMsg').innerHTML = '<div class="success">Funding account linked: ' + esc(res.account.type) + ' — ' + esc(res.account.label) + ' (demo link — no real account was contacted).</div>';
-    }).catch(function (e) { $('wAddMsg').innerHTML = '<div class="error">Could not save the account on this device: ' + esc(e.message || e) + '</div>'; });
+  $('wAddGoLink').addEventListener('click', function () {
+    go('account');
+    setTimeout(function () {
+      var d = $('acDetail-linked');
+      if (d) { d.classList.remove('hidden'); d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    }, 350);
   });
   $('wAddScan').addEventListener('click', function () {
     var me = walletSessionPerson();
     if (!me) return;
     var amt = B.walletValidateAmount($('wAddAmount').value);
     if (!amt.ok) { $('wAddMsg').innerHTML = '<div class="error">' + esc(amt.error) + '</div>'; return; }
-    var accountId = $('wAddAccountSelect').value;
-    if (!accountId) { $('wAddMsg').innerHTML = '<div class="error">Link a funding account first — Add Money needs an account to add from.</div>'; return; }
+    var firstAccount = B.walletEnsurePerson(me).wallet.linkedAccounts[0];
+    var accountId = firstAccount ? firstAccount.id : '';
+    if (!accountId) { $('wAddMsg').innerHTML = '<div class="error">Link a funding account first — on Profile → Linked Wallets. Add Money needs an account to add from.</div>'; return; }
     showWalletScan({
       title: 'Add money — confirm with your own palm',
       syncKind: 'money-auth', // v56 Scan Sync kind for this context
@@ -8721,6 +8844,11 @@
     projBase.pay = B.walletEnsurePerson(me).wallet.balance;
     updateProjected('wPayAmount', 'wPayProjected', 'pay', -1);
     $('wPayMsg').innerHTML = '';
+    /* v96: reopening the sheet starts clean — a Confirm left
+       pending by an earlier authorisation never survives into
+       a new visit (its settlement closure is dropped). */
+    pendingPayExec = null;
+    $('wPayConfirm').classList.add('hidden');
     var hasStores = $('wPayStore').options.length > 0;
     $('wPayEmpty').classList.toggle('hidden', hasStores);
     $('wPayScan').disabled = !hasStores;
@@ -8818,8 +8946,11 @@
                   var dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
                   var todaySum = txs.filter(function (t) { return t.personId === fresh.id && t.ts >= dayStart.getTime() && t.rail !== 'bkash-sandbox'; }).reduce(function (s, t) { return s + Number(t.amount || 0); }, 0);
                   if (todaySum + amount > fresh.limits.daily) {
-                    $('wScanMsg').innerHTML = '<div class="error">Biom Pay not created: this payment would take today\'s total to ' + fmtBDT(todaySum + amount) + ', above your biometric-only daily limit of ' + fmtBDT(fresh.limits.daily) + '. Payments above the limit are not created.</div>';
-                    $('wScanRun').disabled = false;
+                    /* v96: settlement now runs after the design's
+                       Confirm step, with the scan card already
+                       closed — the refusal lands on the pay sheet,
+                       where the user is looking. */
+                    $('wPayMsg').innerHTML = '<div class="error">Biom Pay not created: this payment would take today\'s total to ' + fmtBDT(todaySum + amount) + ', above your biometric-only daily limit of ' + fmtBDT(fresh.limits.daily) + '. Payments above the limit are not created.</div>';
                     return;
                   }
                   return createWalletPay();
@@ -8837,9 +8968,18 @@
                and query responses must still each carry mode
                'sandbox' — the probe alone never settles
                anything. The palm authorisation above has
-               already passed: the rail never weakens it. */
-            if (fresh.walletProvider === 'bKash' && probedMode === 'sandbox') return startSandboxPay(fresh, store, amount);
-            return settleDemoPay();
+               already passed: the rail never weakens it.
+               v96 (Chairman's order, 2026-11-29): the design's
+               mandatory "Confirm and pay" step stands between
+               the authorisation and ANY settlement — the branch
+               below runs only when the user confirms on the pay
+               sheet. Cancelling charges nothing and creates no
+               payment; the authorisation scan stays recorded,
+               as every judged scan is. */
+            return offerPayConfirm(fresh, amount, store, probedMode, function () {
+              if (fresh.walletProvider === 'bKash' && probedMode === 'sandbox') return startSandboxPay(fresh, store, amount);
+              return settleDemoPay();
+            });
           });
         });
       }
@@ -8856,6 +8996,39 @@
       return;
     }
     openPayScan(null);
+  });
+
+  /* v96 CONFIRM AND PAY (the design's mandatory step): the palm
+     authorisation is complete and recorded; nothing settles
+     until the user confirms the amount and store on the pay
+     sheet. The settlement closure was built by the authorising
+     scan (same fresh record, same probed mode, same limits) —
+     confirming runs exactly the pre-v96 settlement, cancelling
+     runs none of it. */
+  var pendingPayExec = null;
+  function offerPayConfirm(fresh, amount, store, probedMode, settleFn) {
+    hideWalletScan();
+    $('wPayConfirmText').textContent = 'Pay ' + fmtBDT(amount) + ' to ' + store + '?' +
+      (probedMode === 'sandbox' ? ' Through the bKash Sandbox — TEST MODE, no real money.' : ' Demo money — no real funds move.');
+    $('wPayConfirm').classList.remove('hidden');
+    $('wPayScan').disabled = true;
+    pendingPayExec = settleFn;
+    $('wPayMsg').innerHTML = '<div class="notice">Your palm authorised this payment. Confirm to pay — or cancel; nothing is charged until you confirm.</div>';
+  }
+  $('wPayConfirmBtn').addEventListener('click', function () {
+    if (!pendingPayExec) return;
+    var exec = pendingPayExec;
+    pendingPayExec = null;
+    $('wPayConfirm').classList.add('hidden');
+    $('wPayScan').disabled = false;
+    $('wPayMsg').innerHTML = '';
+    exec();
+  });
+  $('wPayConfirmCancel').addEventListener('click', function () {
+    pendingPayExec = null;
+    $('wPayConfirm').classList.add('hidden');
+    $('wPayScan').disabled = false;
+    $('wPayMsg').innerHTML = '<div class="notice">Payment cancelled — nothing was charged and no payment was created. The palm authorisation scan stays in your records, as every judged scan does.</div>';
   });
 
   /* ---------------- v71 bKash sandbox payment flow --------------------
@@ -9119,10 +9292,11 @@
      stored separately, and nothing here writes. Palm actions are
      the REAL existing flows (Add Angles / re-scan / Neural Scan
      via openTopup, other-hand registration via enrolment).
-     v60: My Account resolves the wallet session by the same
-     entry rule as the wallet (resolveWalletEntry — one enrolled
-     profile opens directly; several wait for the wallet-page
-     picker tap), and the Palm Identity card is now the home of
+     Entry rule (v60, restated at v96): My Account resolves the
+     wallet session by the same rule as the wallet
+     (resolveWalletEntry — the session an entry scan, a
+     completed enrolment or a blocked view-only tap opened;
+     nothing auto-opens), and the Palm Identity card is the home of
      the v53 owner-recovery actions that used to hang off
      wallet-open scan failures: Strengthen my palm, Neural scan
      and Re-register this palm, routing to the same guarded
@@ -9142,6 +9316,11 @@
       $('acAvatar').textContent = initialsOf(me.name);
       $('acName').textContent = me.name;
       $('acPhone').textContent = me.phone || 'No phone number recorded';
+      /* Fresh design (2026-11-29): Profile shows the email on
+         the record — registration collects name + phone only,
+         so until an email is ever recorded the line says so
+         plainly rather than inventing one. */
+      if ($('acEmail')) $('acEmail').textContent = me.email ? me.email : 'No email recorded';
       $('acVerified').innerHTML = !enrolled
         ? '<span class="badge bad">Not enrolled</span>'
         : format === 'legacy'
@@ -9199,6 +9378,7 @@
       $('acInfoBody').innerHTML =
         '<b>Name:</b> ' + esc(me.name) + '<br>' +
         '<b>Phone:</b> ' + esc(me.phone || 'No phone number recorded') + '<br>' +
+        '<b>Email:</b> ' + esc(me.email || 'No email recorded') + '<br>' +
         '<b>Person type:</b> ' + esc(me.type || '') + '<br>' +
         '<b>Home store:</b> ' + esc(me.store || '') + '<br>' +
         '<b>Biom ID:</b> ' + esc(me.id) + '<br>' +
@@ -9211,6 +9391,52 @@
       var linkedParts = w.linkedAccounts.map(function (a) { return a.type; });
       if (me.walletProvider) linkedParts.push(me.walletProvider + ' (Biom Pay)');
       $('acLinkedVal').textContent = linkedParts.length ? linkedParts.join(', ') : 'None linked';
+      /* v96: Profile → Linked Wallets shows the real rows (the
+         same records Add Money draws from) plus the Biom Pay
+         wallet, with honest not-linked lines for bKash/Nagad —
+         and hosts the link form Add Money no longer carries. */
+      var provRow = function (label, linked, sub) {
+        return '<div class="linkrow"><span class="brandchip ' + brandChipClass(label) + '">' + esc(label.charAt(0)) + '</span>' +
+          '<div class="lr-main"><div class="lr-name">' + esc(label) + '</div><div class="lr-sub">' + esc(sub) + '</div></div>' +
+          '<span class="badge ' + (linked ? 'ok' : 'warn') + '">' + (linked ? 'Linked' : 'Not linked') + '</span></div>';
+      };
+      var linkedRows = w.linkedAccounts.map(function (a) {
+        return '<div class="linkrow"><span class="brandchip ' + brandChipClass(a.type) + '">' + esc(String(a.type || '?').charAt(0)) + '</span>' +
+          '<div class="lr-main"><div class="lr-name">' + esc(a.type) + ' — funding account</div><div class="lr-sub">' + esc(a.label) + '</div></div>' +
+          '<span class="badge ok">Linked</span></div>';
+      });
+      var hasBkash = w.linkedAccounts.some(function (a) { return a.type === 'bKash'; }) || me.walletProvider === 'bKash';
+      var hasNagad = w.linkedAccounts.some(function (a) { return a.type === 'Nagad'; }) || me.walletProvider === 'Nagad';
+      if (me.walletProvider) {
+        linkedRows.push('<div class="linkrow"><span class="brandchip pay"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:24px;height:24px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M7 11.8V6.2a1.5 1.5 0 0 1 3 0v4.3m0-5.8a1.5 1.5 0 0 1 3 0v5.3m0-4.8a1.5 1.5 0 0 1 3 0v5.8m0-3.6a1.5 1.5 0 0 1 3 0v4.7c0 4.3-3 6.9-6.9 6.9-3.4 0-5.7-1.9-7.1-5L3.7 12c-.4-.9.7-1.8 1.5-1.2L7 12.4"/></svg></span>' +
+          '<div class="lr-main"><div class="lr-name">' + esc(me.walletProvider) + ' — Biom Pay</div><div class="lr-sub">' + esc(B.maskWalletNumber(me.walletNumber)) + '</div></div>' +
+          '<span class="badge ok">Linked</span></div>');
+      }
+      if (!hasBkash) linkedRows.push(provRow('bKash', false, 'No bKash wallet linked — link one at registration or ask the device owner (Settings → Biom Pay wallet).'));
+      if (!hasNagad) linkedRows.push(provRow('Nagad', false, 'No Nagad wallet linked — link one at registration or ask the device owner (Settings → Biom Pay wallet).'));
+      if ($('acLinkedBody')) $('acLinkedBody').innerHTML = linkedRows.join('');
+      /* v96: My Palm coverage — the same guided-views record
+         the Strengthen page writes, so Profile and Strengthen
+         always agree. */
+      var covN = guidedCoverageCount(me.id);
+      if ($('acCoverage')) $('acCoverage').textContent = covN + ' of 4';
+      if ($('acCoverageBar')) $('acCoverageBar').style.transform = 'scaleX(' + (covN / 4) + ')';
+      /* Fresh design (2026-11-29): while the palm is not fully
+         strengthened, Profile says so in plain English with a
+         small button straight into Strengthen — the owner's
+         spec for this page. At 4 of 4 the note is gone. */
+      var snEl = $('acStrengthenNote');
+      if (snEl) {
+        if (enrolled && covN < 4) {
+          snEl.innerHTML = '<div class="diagpanel"><div class="diagtitle">Strengthen your palm</div>' +
+            '<div class="diagrow">Your palm is registered, but it is not fully strengthened yet — ' + covN + ' of 4 views captured. Strengthening adds more angles of the same palm, so everyday scans recognise you more easily.</div>' +
+            '<div style="margin-top:10px"><button class="btn small primary" id="acStrengthenNoteBtn">Strengthen your palm</button></div></div>';
+          var snBtn = $('acStrengthenNoteBtn');
+          if (snBtn) snBtn.addEventListener('click', function () { openTopup(me.id); });
+        } else { snEl.innerHTML = ''; }
+      }
+      if ($('acNotifSwitch')) $('acNotifSwitch').checked = notifEnabled();
+      if ($('acNotifVal')) $('acNotifVal').textContent = notifEnabled() ? 'On' : 'Off';
       var lim = me.limits || {};
       $('acLimitsVal').textContent = lim.daily ? fmtBDT(lim.daily) + ' / day' : 'No daily limit set';
       $('acLimitsBody').innerHTML =
@@ -9241,15 +9467,30 @@
             ? 'ON — scan records and palm codes also sync in the background to the TSG Biom server, sealed under this device\'s vault key once the vault is set up, so your scans stay backed up. The palm image itself is never sent — there is no image in what syncs. Sync settings live in owner mode.'
             : 'OFF — the device owner has switched sync off (owner mode → More → Scan Sync), so nothing about your palm leaves this device. When sync is on, scan records and palm codes sync to the TSG Biom server, sealed under this device\'s vault key once the vault is set up; the palm image itself is never sent.') + '<br>' +
           '<b>Registered palm:</b> ' + (hand ? (hand === 'left' ? 'Left' : 'Right') + ' hand' : 'hand not recorded') + '<br>' +
-          '<b>Money scans:</b> Add Money, Send Money and Biom Pay use the strict money rule — a two-frame confirmation that must clearly beat every other enrolled palm.<br>' +
+          '<b>Money scans:</b> Add Money and Biom Pay use the strict money rule — a two-frame confirmation that must clearly beat every other enrolled palm.<br>' +
           '<span style="color:var(--muted)">' + (ownerUi ? 'Erase everything on this device from More → Delete All Data.' : 'Only the device owner can erase this device (owner mode → More → Delete All Data).') + '</span>';
       });
     });
   }
   $('acBack').addEventListener('click', function () { go('wallet'); });
   $('acOpenWallet').addEventListener('click', function () { go('wallet'); });
-  $('acRowLinked').addEventListener('click', function () { go('wallet'); });
-  $('acRowHelp').addEventListener('click', function () { go('more'); });
+  /* v96: Help opens Community's BIOM Support tab (the design's
+     Profile → Help route); All settings opens the Settings
+     page; the link form that Add Money used to carry lives
+     here now, writing the same walletAddLinkedAccount record. */
+  $('acRowHelp').addEventListener('click', function () { openCommunity('support'); });
+  $('acRowSettings').addEventListener('click', function () { go('settings'); });
+  $('pfLinkBtn').addEventListener('click', function () {
+    var me = walletSessionPerson();
+    if (!me) return;
+    var res = B.walletAddLinkedAccount(me, $('pfType').value, $('pfLabel').value, Date.now());
+    if (!res.ok) { $('pfLinkMsg').innerHTML = '<div class="error">' + esc(res.error) + '</div>'; return; }
+    DB.put('people', res.person).then(function () { return loadWalletPeople(); }).then(function () {
+      $('pfLabel').value = '';
+      $('pfLinkMsg').innerHTML = '<div class="success">Funding account linked: ' + esc(res.account.type) + ' — ' + esc(res.account.label) + ' (demo link — no real account was contacted).</div>';
+      renderAccount();
+    }).catch(function (e) { $('pfLinkMsg').innerHTML = '<div class="error">Could not save the account on this device: ' + esc(e.message || e) + '</div>'; });
+  });
   $('acLogout').addEventListener('click', function () { closeWalletSession(); go('wallet'); });
   document.querySelectorAll('[data-acct-toggle]').forEach(function (b) {
     b.setAttribute('aria-expanded', 'false');
@@ -9274,19 +9515,24 @@
     if (me) renderWalletHome(me);
   });
   $('wHomeAvatar').addEventListener('click', function () { go('account'); });
-  /* v90: the wallet home's Palm Loyalty tile — the loyalty system
-     is a first-class surface now (the Chairman's order): it opens
-     My Account at the loyalty card. */
-  var loyaltyTile = $('wLoyaltyOpen');
-  if (loyaltyTile) loyaltyTile.addEventListener('click', function () {
-    go('account');
-    setTimeout(function () { var c = $('acLoyaltyCard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 350);
+  /* v96 (Chairman's order, 2026-11-29): the design's five quick
+     actions — Add Money · Biom Pay · Strengthen Palm · History ·
+     Community. The v90 Palm Loyalty tile and the v52 quick-verify
+     tile leave the home: loyalty stays on the balance card and
+     on Profile (its full surface), and palm verification now
+     lives at entry (Palm Scan to Enter) and on every money
+     scan. The quick-verify scan context itself is unchanged
+     and still backs the entry scan's judgement. */
+  var strengthenTile = $('wStrengthenOpen');
+  if (strengthenTile) strengthenTile.addEventListener('click', function () {
+    var me = walletSessionPerson();
+    if (me) openTopup(me.id);
   });
-  $('wQuickHistory').addEventListener('click', function () {
-    var card = $('wActivityCard');
-    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-  $('wQuickScan').addEventListener('click', function () {
+  var communityTile = $('wCommunityOpen');
+  if (communityTile) communityTile.addEventListener('click', function () { go('community'); });
+  var histTile = $('wQuickHistory');
+  if (histTile) histTile.addEventListener('click', function () { go('activity'); });
+  function quickVerifyScan() {
     var me = walletSessionPerson();
     if (!me) return;
     showWalletScan({
@@ -9317,10 +9563,18 @@
         });
       }
     });
-  });
+  }
   document.querySelectorAll('[data-chips]').forEach(function (group) {
     var input = $(group.dataset.chips);
-    group.querySelectorAll('[data-amt]').forEach(function (chip) {
+    var chips = group.querySelectorAll('[data-amt]');
+    /* Omar craft layer: the chip matching the field's amount
+       carries the selected (filled) state; presentation only —
+       the value flow is the v64 one below, unchanged. */
+    var syncChips = function () {
+      chips.forEach(function (c) { c.classList.toggle('on', !!input && input.value !== '' && Number(input.value) === Number(c.dataset.amt)); });
+    };
+    if (input) input.addEventListener('input', syncChips);
+    chips.forEach(function (chip) {
       chip.addEventListener('click', function () {
         if (input) {
           input.value = chip.dataset.amt;
@@ -9501,12 +9755,14 @@
       if (Sync.isBlocked(personId) || (Sync.state().blocked && Sync.state().blockedBiomId === personId)) {
         topupPersonId = null;
         go('topup');
-        if ($('topTitle')) $('topTitle').textContent = mode === 'neural' ? 'Neural Scan — add PalmNet embeddings' : 'Add Angles — widen a palm profile';
+        if ($('topTitle')) $('topTitle').textContent = mode === 'neural' ? 'Neural Scan — add PalmNet embeddings' : (FaceMode.isOwner() ? 'Add Angles — widen a palm profile' : 'Strengthen My Palm');
         if ($('topSub')) $('topSub').textContent = '';
         if ($('topWho')) $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id);
         $('topMsg').innerHTML = '<div class="error">' + BLOCKED_ACCOUNT_LINE + (mode === 'neural' ? ' Neural Scan is stopped while the block stands.' : ' Strengthen and Add Angle are stopped while the block stands.') + '<br>' + esc(blockedReasonLine(blockedInfoFor(personId))) + '</div>';
         $('topStatus').textContent = 'Account blocked';
         if ($('topCapture')) $('topCapture').disabled = true;
+        if ($('coverageCard')) $('coverageCard').classList.add('hidden');
+        guidedReset();
         return;
       }
       var fmt = B.palmprintProfileFormat(person.palmProfile);
@@ -9534,6 +9790,19 @@
       if ($('topSub')) $('topSub').textContent = topupMode === 'neural'
         ? 'Runs the same burst capture as enrolment and banks PalmNet neural embeddings for this person\'s palm, so it can match through the neural matcher as well as EDCC. Their EDCC templates, Biom ID, wallet, balance, statement, linked accounts and loyalty points do not change.'
         : 'Runs the same burst capture as enrolment and adds diverse sharp templates to this person\'s stored profile — or re-banks the palm in the current format when it was enrolled in the previous one. Their Biom ID, wallet, balance, statement, linked accounts and loyalty points do not change — only the palm profile gains templates.';
+      /* v96 (Chairman's order, 2026-11-29): the customer's
+         Strengthen My Palm — the design's page 6. Same real
+         Add Angles capture underneath; the presentation is the
+         design's: plain-language heading, the coverage card
+         (n of 4 views) and the guided four-view session. The
+         owner face keeps the technical heading above. */
+      guidedReset();
+      if ($('coverageCard')) $('coverageCard').classList.toggle('hidden', topupMode !== 'angles');
+      if (topupMode === 'angles') renderCoverage(personId);
+      if (!FaceMode.isOwner() && topupMode === 'angles') {
+        if ($('topTitle')) $('topTitle').textContent = 'Strengthen My Palm';
+        if ($('topSub')) $('topSub').textContent = 'Each capture adds your palm from a new angle, so it is recognised more easily next time. Your Biom ID, wallet and balance do not change.';
+      }
       if (topupMode === 'neural' && B.palmnetBankStale(person.palmProfile)) {
         $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id) + '<br><span style="color:var(--muted)">Neural scan: this palm is enrolled for the EDCC matcher, and it does hold PalmNet neural embeddings — but they were banked by the previous model (' + esc(B.palmnetProfileModelId(person.palmProfile) || 'unstamped') + '), and embeddings from different models cannot be compared, so this profile currently verifies EDCC-only. One burst banks fresh neural embeddings under the current model (' + esc(B.PALMNET_MODEL_ID) + ') for the same palm; the EDCC templates, Biom ID, wallet and points do not change. Before anything is banked, the burst is checked against the palm already banked for this profile — the EDCC side of that check can run, the neural side cannot (the stored bank belongs to the previous model). A different palm is refused and nothing is added.</span>';
       } else if (topupMode === 'neural') {
@@ -9546,8 +9815,11 @@
       $('topMsg').innerHTML = '';
       if (viaRecovery) $('topMsg').innerHTML = '<div class="notice">You came here from My Account → Palm Identity (Re-register this palm). This guided capture tries to add angles to ' + esc(person.name) + '\'s stored palm under the usual safety check. If the check refuses — because the stored templates are the ones failing — you will be offered a confirmed re-registration instead.</div>';
       if (neuralStaleGrant && B.palmnetBankStale(person.palmProfile)) $('topMsg').innerHTML = '<div class="notice">This profile\'s stored PalmNet bank belongs to the previous model, so the safety check cannot compare this capture against it — the check judges on the EDCC templates alone. If the check refuses for that reason, you will be offered a confirmed re-registration instead: a fresh enrolment under the current model restores full EDCC + PalmNet verify.</div>';
-      $('topStatus').textContent = 'Starting the camera...';
-      startTopupCamera();
+      /* Fresh design (2026-11-29): the Strengthen surface also
+         opens with the camera OFF — Start Camera turns it on,
+         Run Guided Capture starts the burst (v58 rule). */
+      $('topCapture').disabled = true;
+      $('topStatus').textContent = 'Camera is off — tap Start Camera to turn it on, then tap Run Guided Capture.';
     });
   }
   function startTopupCamera() {
@@ -9975,7 +10247,7 @@
         $('topMsg').innerHTML = '<div class="success">Palm re-registered for ' + esc(person.name) + ': ' + codes.length + ' new template' + (codes.length === 1 ? '' : 's') + ' banked from two guided captures (natural distance, then a little farther back)' +
           (bank ? ', with ' + bank.embeddings.length + ' PalmNet embedding' + (bank.embeddings.length === 1 ? '' : 's') : ' (PalmNet embeddings were not banked — the Registry will offer a Neural Scan)') +
           (hand ? '. ' + (hand === 'left' ? 'Left' : 'Right') + ' palm recorded — the other hand will not match this profile.' : '. The hand could not be determined from these captures.') +
-          ' Biom ID, wallet, balance, statement, linked accounts, limits and points are untouched. Your wallet on this device opens without a scan — your palm is asked for when money moves.</div>';
+          ' Biom ID, wallet, balance, statement, linked accounts, limits and points are untouched. From the next time you open it, your palm opens your wallet (Palm Scan to Enter) and is asked again when money moves.</div>';
         Snd.chime();
         Snd.speak('Palm re-registered');
       });
@@ -10004,7 +10276,23 @@
   wireRereg();
 
   $('topStart').addEventListener('click', function () { startTopupCamera(); });
-  $('topCapture').addEventListener('click', runTopupCapture);
+  /* v96: the capture button drives the guided session on the
+     angles surface (Strengthen / Add Angles); Neural Scan keeps
+     the direct single-burst behaviour it always had. */
+  $('topCapture').addEventListener('click', function () {
+    if (topupMode === 'angles' && topupPersonId) {
+      if (!guided.active) guidedStart(topupPersonId);
+      else guidedCaptureStep();
+      return;
+    }
+    runTopupCapture();
+  });
+  document.querySelectorAll('[data-cov-step]').forEach(function (tile) {
+    tile.addEventListener('click', function () {
+      if (topupPersonId) guidedStart(topupPersonId, tile.dataset.covStep);
+    });
+  });
+  if ($('guidedClose')) $('guidedClose').addEventListener('click', function () { guidedReset(); });
   $('topBack').addEventListener('click', function () { recoveryPersonId = null; recoveryVia = null; reregPerson = null; if ($('topRereg')) $('topRereg').classList.add('hidden'); go(FaceMode.isOwner() ? 'registry' : 'account'); });
   camRestarters.topup = function () { startTopupCamera(); };
 
@@ -10572,7 +10860,79 @@
       });
     });
   }
+  /* v97 (Chairman's order, 2026-11-29): Reset this device — the
+     LOCAL-only fresh start, reachable with no wallet open. The
+     two existing erases cannot serve a locked-out user: Delete
+     my data (v69) needs an open wallet session, Delete All Data
+     is owner-only, and both tombstone banks on the server. This
+     reset sends NOTHING to the server — no tombstones, no scan
+     records, no profile writes. It clears this device's stores
+     and sync prefs and reloads into the first-run flow. Server
+     copies — including any block and its reason — are untouched,
+     and the pull re-learns server truth (blocked state
+     included) on the next boot, so a reset can never launder a
+     block: identity is keyed on the server by Biom ID, and a
+     fresh registration from a blocked IP is refused there
+     (v79). The vault key survives, exactly as in the v61 wipe:
+     it is not biometric data, and a saved recovery sheet stays
+     valid. */
+  function wireResetDevice() {
+    var btn = $('resetDeviceBtn');
+    if (!btn) return;
+    var panel = $('resetConfirm'), input = $('resetConfirmInput'),
+      confirmBtn = $('resetConfirmBtn'), cancelBtn = $('resetCancelBtn'), msg = $('resetMsg');
+    function closePanel() {
+      panel.classList.add('hidden');
+      btn.disabled = false;
+      input.value = '';
+      confirmBtn.disabled = true;
+    }
+    btn.addEventListener('click', function () {
+      msg.innerHTML = '';
+      loadSnapshot().then(function (snap) {
+        var removed = B.wipeBiomData(snap).removed;
+        $('resetCounts').textContent = 'Currently stored on this device: ' +
+          removed.people + (removed.people === 1 ? ' registered person' : ' registered people') +
+          ', ' + removed.transactions + (removed.transactions === 1 ? ' transaction' : ' transactions') +
+          ' and ' + removed.logs + (removed.logs === 1 ? ' log entry' : ' log entries') + '.';
+        panel.classList.remove('hidden');
+        btn.disabled = true;
+        input.value = '';
+        confirmBtn.disabled = true;
+        input.focus();
+      });
+    });
+    input.addEventListener('input', function () {
+      confirmBtn.disabled = input.value.trim() !== 'DELETE';
+    });
+    cancelBtn.addEventListener('click', closePanel);
+    confirmBtn.addEventListener('click', function () {
+      if (input.value.trim() !== 'DELETE') return;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      DB.clearAll().then(function () {
+        /* The local half of the v46 wipe only: the same sync
+           prefs list, the engine reset, the version stamps —
+           and none of its server half (no tombstones are
+           queued, nothing is flushed). */
+        ['biomSyncEndpoint', 'biomSyncDeviceKey', 'biomSyncLabel', 'biomSyncOn', 'biomSyncDeviceId', 'biomSyncDeviceSecret', 'biomSyncSeq'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+        try { Sync.reset(); } catch (e) {}
+        try { localStorage.setItem(DV_KEY, APP_DATA_VERSION); } catch (e) {}
+        try { localStorage.setItem(DBV_KEY, APP_DATA_VERSION); } catch (e) {}
+        closePanel();
+        cancelBtn.disabled = false;
+        msg.innerHTML = '<div class="success">This device has been reset — it now holds no accounts. Reloading…</div>';
+        toast('Device reset. The app is empty.');
+        setTimeout(function () { location.reload(); }, 1500);
+      }).catch(function () {
+        msg.innerHTML = '<div class="error">Reset failed — nothing was cleared. Your data is unchanged; please try again.</div>';
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+      });
+    });
+  }
   wireWipeData();
+  wireResetDevice();
   wireSyncSettings();
   /* v88 (Phase 4): reconnect + return triggers — regaining
      connectivity or coming back to the app flushes the outbox
@@ -10838,11 +11198,16 @@
          never show there); the customer face shows the
          prototype tabs — Wallet · Inbox · Settings for the
          customer role, Scanner · Balance for the merchant. */
+      /* v96 (Chairman's order, 2026-11-29): the customer tab set
+         is the approved design's bottom navigation — Home ·
+         Activity · Community · Profile. Notifications ride the
+         topbar bell; Settings live inside Profile. The owner and
+         merchant sets are unchanged. */
       var show = owner
-        ? (p !== 'activity' && p !== 'account' && p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance')
+        ? (p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance')
         : RoleMode.isMerchant()
           ? (p === 'scanner' || p === 'balance')
-          : (p === 'wallet' || p === 'inbox' || p === 'settings');
+          : (p === 'wallet' || p === 'activity' || p === 'community' || p === 'account');
       b.classList.toggle('hidden', !show);
     });
     var bar = $('ownerBar');
@@ -10901,6 +11266,11 @@
     if (!owner && role === 'merchant') attachTerminalForMerchant();
     var nav = $('mainNav');
     if (nav) nav.classList.toggle('hidden', !owner && !role);
+    /* NAV-COUNT (Chairman's order, 2026-11-29 13:42): a cleared
+       role means no session can be open — the pre-entry bar
+       rule must not inherit a stale session marker from a
+       logout or account deletion that bypassed renderWallet. */
+    if (!role) document.body.classList.remove('session-open');
     updateInboxBadge();
   }
   function applyRoleBoot() {
@@ -10991,12 +11361,295 @@
   function updateInboxBadge() {
     var badge = $('inboxBadge');
     if (!badge) return;
-    if (!walletSessionId) { badge.classList.add('hidden'); return; }
+    /* v96: the Profile Notifications switch governs the badge —
+       off hides it; the events themselves are still recorded
+       and still listed on the Notifications page. */
+    if (!walletSessionId || !notifEnabled()) { badge.classList.add('hidden'); return; }
     Inbox.unreadCount(walletSessionId).then(function (n) {
       badge.textContent = n > 9 ? '9+' : String(n);
       badge.classList.toggle('hidden', !n);
     });
   }
+
+  /* ---------------- v96 Payment History (the design's page 7) ----------------
+     Search + All / Received / Sent / Pending over the wallet's
+     REAL records: the statement entries (money added, received,
+     sent) and the Biom Pay transactions, newest first. The
+     filters genuinely filter — Pending is the Biom Pay records
+     whose stored status says so (the sandbox rail's awaiting
+     records) — and the empty states are honest: no records at
+     all says so; records that match nothing say that instead. */
+  var histFilter = 'all';
+  var histEntriesCache = [];
+  function activityEntries(me) {
+    var w = B.walletEnsurePerson(me).wallet;
+    var entries = w.statement.map(function (e) {
+      var title = e.kind === 'add' ? 'Money added' : e.kind === 'send' ? 'Sent' : 'Received';
+      var detail = e.kind === 'add' ? ('From ' + (e.accountType || '') + ' — ' + (e.accountLabel || ''))
+        : ('With ' + (e.counterpartyName || '') + ' (' + (e.counterpartyId || '') + ')');
+      return { kind: e.kind, ts: e.ts, amount: e.amount, ref: e.ref, title: title, detail: detail, balanceAfter: e.balanceAfter, pending: false, status: '' };
+    });
+    return DB.all('transactions').then(function (txs) {
+      var pays = txs.filter(function (t) { return t.personId === me.id; }).map(function (t) {
+        return { kind: 'pay', ts: t.ts, amount: t.amount, ref: t.id, title: 'Biom Pay — ' + t.store, detail: String(t.status || ''), balanceAfter: null, pending: /pending/i.test(String(t.status || '')), status: String(t.status || '') };
+      });
+      return entries.concat(pays).sort(function (a, b) { return b.ts - a.ts; });
+    });
+  }
+  function renderActivity() {
+    return loadWalletPeople().then(function (people) {
+      var entry = resolveWalletEntry(people);
+      if (entry) walletSessionId = entry.id;
+      var me = walletSessionPerson();
+      $('activityLocked').classList.toggle('hidden', !!me);
+      $('activityOpen').classList.toggle('hidden', !me);
+      if (!me) return;
+      return activityEntries(me).then(function (entries) {
+        histEntriesCache = entries;
+        renderHistList();
+      });
+    });
+  }
+  function renderHistList() {
+    var q = ($('histSearch').value || '').trim().toLowerCase();
+    var filtered = histEntriesCache.filter(function (e) {
+      if (histFilter === 'received' && !(e.kind === 'add' || e.kind === 'receive')) return false;
+      if (histFilter === 'sent' && !(e.kind === 'send' || e.kind === 'pay')) return false;
+      if (histFilter === 'pending' && !e.pending) return false;
+      if (q) {
+        var hay = (e.title + ' ' + e.detail + ' ' + e.ref + ' ' + e.amount).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    var downArrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13m0 0 5-5m-5 5-5-5"/></svg>';
+    var upArrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7m0 0 5 5m-5-5-5 5"/></svg>';
+    $('histList').innerHTML = filtered.map(function (e, i) {
+      var incoming = e.kind === 'add' || e.kind === 'receive';
+      var pill = e.pending ? '<span class="badge warn">Pending</span>' : (/fail/i.test(e.status || '') ? '<span class="badge bad">Failed</span>' : '<span class="badge ok">Success</span>');
+      return '<div class="actrow" data-hist-idx="' + histEntriesCache.indexOf(e) + '" tabindex="0" role="button" aria-label="Show record detail"><span class="acticon ' + (incoming ? 'in' : 'out') + '">' + (incoming ? downArrow : upArrow) + '</span><div class="ar-main"><div class="ar-title">' + esc(e.title) + '</div><div class="ar-meta">' + esc(fmtTime(e.ts)) + ' · Ref ' + esc(e.ref) + '</div></div><div class="ar-right"><div class="amt ' + (incoming ? 'in' : 'out') + ' num">' + (incoming ? '+ ' : '− ') + fmtBDT(e.amount) + '</div>' + pill + '</div></div>';
+    }).join('');
+    $('histEmpty').classList.toggle('hidden', histEntriesCache.length !== 0);
+    $('histNoMatch').classList.toggle('hidden', !(histEntriesCache.length !== 0 && filtered.length === 0));
+    document.querySelectorAll('#histList .actrow').forEach(function (row) {
+      var open = function () { showHistDetail(histEntriesCache[Number(row.dataset.histIdx)]); };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } });
+    });
+  }
+  function showHistDetail(e) {
+    if (!e) return;
+    var box = $('histInspector');
+    if (!box) return;
+    box.innerHTML = '<h3>' + esc(e.title) + '</h3>' +
+      '<div class="kv"><b>Amount:</b> ' + fmtBDT(e.amount) + '<br><b>When:</b> ' + esc(fmtTime(e.ts)) + '<br><b>Reference:</b> ' + esc(e.ref) +
+      (e.detail ? '<br><b>Detail:</b> ' + esc(e.detail) : '') +
+      (e.balanceAfter != null ? '<br><b>Balance after:</b> ' + fmtBDT(e.balanceAfter) : '') +
+      (e.status ? '<br><b>Status:</b> ' + esc(e.status) : '') + '</div>';
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  document.querySelectorAll('[data-hfilter]').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      histFilter = chip.dataset.hfilter;
+      document.querySelectorAll('[data-hfilter]').forEach(function (c) { c.classList.toggle('on', c === chip); });
+      renderHistList();
+    });
+  });
+  if ($('histSearch')) $('histSearch').addEventListener('input', function () { renderHistList(); });
+  if ($('histBack')) $('histBack').addEventListener('click', function () { go('wallet'); });
+
+  /* ---------------- v96 Community (the design's page 8) ----------------
+     Two tabs — General and BIOM Support — with text messages
+     and voice notes, exactly as designed. THE HONEST LIMIT,
+     stated on the page itself: the web backend has no chat
+     server, so these threads live on this device only
+     (localStorage). Nothing is sent anywhere, nobody else can
+     see them, and no other users or messages are invented —
+     both threads start empty except Support's one welcome
+     line, which the page labels as written by the app. Voice
+     notes are recorded with the microphone (MediaRecorder)
+     and played back from the recording itself. */
+  var commTab = 'general';
+  var commThreadsCache = null;
+  var COMM_SUPPORT_WELCOME = 'Hello, this is BIOM Support. Tell us what you need help with — a person from the TSG BIOM team reads these messages. (Written by the app: this thread is stored on this device until a support inbox exists.)';
+  function commLoad() {
+    if (commThreadsCache) return commThreadsCache;
+    var data = null;
+    try { data = JSON.parse(localStorage.getItem('biomCommunityV1') || 'null'); } catch (e) { data = null; }
+    if (!data || typeof data !== 'object' || !Array.isArray(data.general) || !Array.isArray(data.support)) {
+      data = { general: [], support: [{ from: 'support', kind: 'text', text: COMM_SUPPORT_WELCOME, ts: Date.now() }] };
+    }
+    commThreadsCache = data;
+    return data;
+  }
+  function commSave() {
+    try { localStorage.setItem('biomCommunityV1', JSON.stringify(commThreadsCache)); }
+    catch (e) { /* quota (voice notes are heavy): the thread stays in memory for this session */ }
+  }
+  function renderCommunity() {
+    return loadWalletPeople().then(function (people) {
+      var entry = resolveWalletEntry(people);
+      if (entry) walletSessionId = entry.id;
+      var me = walletSessionPerson();
+      $('communityLocked').classList.toggle('hidden', !!me);
+      $('communityOpen').classList.toggle('hidden', !me);
+      if (!me) return;
+      commLoad();
+      commSave();
+      commRenderThread();
+    });
+  }
+  function commRenderThread() {
+    if ($('commTabGeneral')) $('commTabGeneral').classList.toggle('on', commTab === 'general');
+    if ($('commTabSupport')) $('commTabSupport').classList.toggle('on', commTab === 'support');
+    var msgs = commLoad()[commTab] || [];
+    if ($('chatEmpty')) $('chatEmpty').classList.toggle('hidden', msgs.length !== 0);
+    $('chatThread').innerHTML = msgs.length ? msgs.map(function (m) {
+      var mine = m.from === 'me';
+      var body = m.kind === 'voice'
+        ? '<button class="voicenote" data-voice-src="' + esc(m.audio || '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5Z"/></svg><span>Voice note' + (m.dur ? ' · ' + Math.round(m.dur / 1000) + 's' : '') + '</span></button>'
+        : '<span>' + esc(m.text || '') + '</span>';
+      return '<div class="chatmsg ' + (mine ? 'mine' : 'theirs') + '">' + body + '<div class="chatmeta">' + (mine ? 'You' : (commTab === 'support' ? 'BIOM Support' : 'General')) + ' · ' + esc(fmtTime(m.ts)) + '</div></div>';
+    }).join('') : '';
+    document.querySelectorAll('[data-voice-src]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var src = btn.dataset.voiceSrc;
+        if (!src) return;
+        var audio = new Audio(src);
+        audio.play().catch(function () { toast('This voice note could not be played on this device.'); });
+      });
+    });
+    var thread = $('chatThread');
+    thread.scrollTop = thread.scrollHeight;
+  }
+  function commSendText() {
+    var text = $('chatInput').value.trim();
+    if (!text) return;
+    commLoad()[commTab].push({ from: 'me', kind: 'text', text: text, ts: Date.now() });
+    commSave();
+    $('chatInput').value = '';
+    commRenderThread();
+  }
+  function openCommunity(tab) {
+    if (tab) commTab = tab;
+    go('community');
+  }
+  if ($('commTabGeneral')) $('commTabGeneral').addEventListener('click', function () { commTab = 'general'; stopVoiceNote(true); commRenderThread(); });
+  if ($('commTabSupport')) $('commTabSupport').addEventListener('click', function () { commTab = 'support'; stopVoiceNote(true); commRenderThread(); });
+  if ($('chatSend')) $('chatSend').addEventListener('click', commSendText);
+  if ($('chatInput')) $('chatInput').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); commSendText(); } });
+  if ($('commBack')) $('commBack').addEventListener('click', function () { go('wallet'); });
+  /* Voice notes: MediaRecorder on the device microphone. The
+     recording bar replaces the composer while recording; Send
+     keeps the note, the cross discards it. Nothing is uploaded
+     — there is no server to upload to. */
+  var voiceRec = { recorder: null, chunks: [], startedAt: 0, timer: null, stream: null };
+  function stopVoiceNote(discard) {
+    if (voiceRec.timer) { clearInterval(voiceRec.timer); voiceRec.timer = null; }
+    if (voiceRec.recorder && voiceRec.recorder.state !== 'inactive') {
+      voiceRec.recorder.onstop = discard ? function () {} : voiceRec.recorder.onstop;
+      try { voiceRec.recorder.stop(); } catch (e) {}
+    }
+    if (voiceRec.stream) { voiceRec.stream.getTracks().forEach(function (t) { t.stop(); }); voiceRec.stream = null; }
+    voiceRec.recorder = null;
+    if ($('voiceRecBar')) $('voiceRecBar').classList.add('hidden');
+  }
+  if ($('chatMic')) $('chatMic').addEventListener('click', function () {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast('Voice notes are not supported on this browser.');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      voiceRec.stream = stream;
+      voiceRec.chunks = [];
+      voiceRec.recorder = new MediaRecorder(stream);
+      voiceRec.recorder.ondataavailable = function (ev) { if (ev.data && ev.data.size) voiceRec.chunks.push(ev.data); };
+      voiceRec.recorder.onstop = function () {};
+      voiceRec.startedAt = Date.now();
+      voiceRec.recorder.start();
+      $('voiceRecBar').classList.remove('hidden');
+      if ($('voiceRecText')) $('voiceRecText').textContent = 'Recording… 0.0s';
+      voiceRec.timer = setInterval(function () {
+        var el = (Date.now() - voiceRec.startedAt) / 1000;
+        if ($('voiceRecText')) $('voiceRecText').textContent = 'Recording… ' + el.toFixed(1) + 's';
+        if (el >= 120) stopVoiceNote(true);
+      }, 100);
+    }).catch(function () { toast('Microphone access was not granted — voice notes need the microphone.'); });
+  });
+  if ($('voiceCancel')) $('voiceCancel').addEventListener('click', function () { stopVoiceNote(true); });
+  if ($('voiceSend')) $('voiceSend').addEventListener('click', function () {
+    if (!voiceRec.recorder) { stopVoiceNote(true); return; }
+    var rec = voiceRec.recorder;
+    var startedAt = voiceRec.startedAt;
+    rec.onstop = function () {
+      var blob = new Blob(voiceRec.chunks, { type: rec.mimeType || 'audio/webm' });
+      var reader = new FileReader();
+      reader.onload = function () {
+        commLoad()[commTab].push({ from: 'me', kind: 'voice', audio: String(reader.result || ''), dur: Date.now() - startedAt, ts: Date.now() });
+        commSave();
+        commRenderThread();
+      };
+      reader.onerror = function () { toast('The voice note could not be kept on this device.'); };
+      reader.readAsDataURL(blob);
+    };
+    stopVoiceNote(false);
+  });
+
+  /* ---------------- v96 language (+ appearance plumbing) ----------------
+     Appearance: LIGHT ONLY — dark mode was removed on the
+     Chairman's verdict (2026-11-29 12:04: "dark mode colours
+     are not good — remove dark mode entirely"). applyTheme
+     below stays as the boot/Profile plumbing, but it can now
+     only ever apply light: any saved dark preference falls
+     back to light and is rewritten. Language: English / Bangla
+     for the app's main labels and headings (data-i18n),
+     remembered on this device; detailed explanations stay in
+     English in this build, which Profile says plainly.
+     Notifications: the bell badge honours the switch; events
+     are recorded regardless. */
+  var I18N_BN = {
+    navHome: 'হোম', navActivity: 'কার্যকলাপ', navCommunity: 'কমিউনিটি', navProfile: 'প্রোফাইল',
+    walletTitle: 'আমার বায়োম ওয়ালেট', qaAdd: 'টাকা যোগ', qaPay: 'বায়োম পে', qaStrengthen: 'পাম শক্ত করুন',
+    qaHistory: 'ইতিহাস', qaCommunity: 'কমিউনিটি', recentTx: 'সাম্প্রতিক লেনদেন',
+    historyTitle: 'পেমেন্ট ইতিহাস', communityTitle: 'কমিউনিটি', profileTitle: 'প্রোফাইল',
+    greetMorning: 'সুপ্রভাত', greetAfternoon: 'শুভ বিকেল', greetEvening: 'শুভ সন্ধ্যা'
+  };
+  var currentLang = 'en';
+  function tr(key, fallback) {
+    return currentLang === 'bn' && I18N_BN[key] ? I18N_BN[key] : fallback;
+  }
+  function applyLang(lang) {
+    currentLang = lang === 'bn' ? 'bn' : 'en';
+    try { localStorage.setItem('biomLang', currentLang); } catch (e) {}
+    document.querySelectorAll('[data-i18n]').forEach(function (el) {
+      var key = el.getAttribute('data-i18n');
+      if (el.dataset.en == null) el.dataset.en = el.textContent;
+      el.textContent = currentLang === 'bn' && I18N_BN[key] ? I18N_BN[key] : el.dataset.en;
+    });
+    if ($('langEn')) $('langEn').classList.toggle('on', currentLang === 'en');
+    if ($('langBn')) $('langBn').classList.toggle('on', currentLang === 'bn');
+    var me = walletSessionPerson();
+    if (me) renderWalletHome(me);
+  }
+  function applyTheme(theme) {
+    /* Dark mode removed (Chairman's verdict, 2026-11-29 12:04):
+       light liquid glass is the only theme. Whatever is asked
+       for — including a dark preference saved before the
+       removal — lands on light, and the stored value is
+       rewritten to light so dark can never come back. */
+    document.documentElement.removeAttribute('data-theme');
+    try { localStorage.setItem('biomTheme', 'light'); } catch (e) {}
+  }
+  function notifEnabled() {
+    try { return localStorage.getItem('biomNotif') !== 'off'; } catch (e) { return true; }
+  }
+  if ($('langEn')) $('langEn').addEventListener('click', function () { applyLang('en'); });
+  if ($('langBn')) $('langBn').addEventListener('click', function () { applyLang('bn'); });
+  if ($('acNotifSwitch')) $('acNotifSwitch').addEventListener('change', function () {
+    try { localStorage.setItem('biomNotif', this.checked ? 'on' : 'off'); } catch (e) {}
+    if ($('acNotifVal')) $('acNotifVal').textContent = this.checked ? 'On' : 'Off';
+    updateInboxBadge();
+  });
 
   /* ---------------- v67 Settings page ------------------------------
      The prototype's Settings tab. Every action routes to an
@@ -11178,23 +11831,18 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
     if (lockBtn) lockBtn.addEventListener('click', lockOwnerMode);
   })();
 
-  /* ---------------- Install (PWA) ---------------------------------------- */
-  var deferredPrompt = null;
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredPrompt = e; });
-  function install() {
-    if (deferredPrompt) { deferredPrompt.prompt(); deferredPrompt.userChoice.then(function () { deferredPrompt = null; }); return; }
-    var isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    toast(isIOS ? 'To install: tap Share, then "Add to Home Screen".' : 'To install: open the Chrome menu and choose "Install app" / "Add to Home screen". If it does not appear, this page may already be installed or opened in an in-app browser - open it in Chrome.');
-  }
-  $('installBtn').addEventListener('click', install);
-  /* v94: an installed app shows no install header. When the
-     app runs standalone (opened from its home-screen icon),
-     the body takes the standalone class and the top bar goes
-     away entirely, so it feels like the installed app it is.
-     The version-line owner door stays available in this mode. */
+  /* ---------------- PWA: standalone detection only ----------------------
+     The manifest and service worker stay fully functional (the
+     app can still be installed from the browser's own menu),
+     but there is NO install button and no install prompt UI in
+     the app — removed on the Chairman's verdict (2026-11-29
+     12:04: "remove the Install button — he does not need it").
+     What remains is standalone detection: when the app runs
+     installed (opened from its home-screen icon), the body
+     takes the standalone class (the header stays — it is the
+     app's own brand header, v94 ruling). */
   function markStandalone() {
     document.body.classList.add('standalone');
-    var b = $('installBtn'); if (b) b.style.display = 'none';
   }
   if ((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true) markStandalone();
   window.addEventListener('appinstalled', markStandalone);
@@ -11308,6 +11956,7 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
       renderVaultCard();
       return Sync.ensureLoaded();
     })
+    .then(function () { var savedTheme = 'light', savedLang = 'en'; try { savedTheme = localStorage.getItem('biomTheme') || 'light'; savedLang = localStorage.getItem('biomLang') || 'en'; } catch (e) {} applyTheme(savedTheme); applyLang(savedLang); }) // v96: the saved appearance + language land before the face does
     .then(function () { applyInitialFace(); }) // v63: the customer face is the default — owner surfaces detach last, once every boot render has run against the intact DOM
     .then(function () { applyRoleBoot(); }) // v67: then the role layer routes — role choice, the customer wallet, or the merchant scanner
     .then(function () { return handleBkashReturn(); }) // v71: a return from bKash's sandbox page is settled here, from the API's own execute/query answers — never from the URL parameters

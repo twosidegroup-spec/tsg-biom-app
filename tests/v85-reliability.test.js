@@ -166,47 +166,47 @@ check('MARK finishEnrollment writes the mark only when the self-check left one, 
   appSrc.indexOf('if (enrollBankWeak) person.bankHealth = enrollBankWeak;') !== -1 &&
   appSrc.indexOf('if (updated.bankHealth) delete updated.bankHealth;') !== -1);
 
-/* ---------------- self-check wiring (app.js) ---------------- */
+/* ---------------- self-check wiring (app.js) ----------------
+   v97 RE-PINS (Chairman's ruling, 2026-11-29 19:23 — "কনফার্ম
+   স্ক্যান দরকার নেই... strengthening করায়ে নিবে"): the
+   confirm scan is REMOVED from the enrolment path; registration
+   completes at banking and the dashboard Strengthen page covers
+   strengthening. The SELFCHECK checks below therefore pin the
+   REMOVAL (the machinery is gone, banking completes directly),
+   not the v85 presence. The holdout, the bankHealth mark's
+   reader and the frozen schema checks are unchanged. */
 const scBlock = sliceBetween(appSrc, 'v85: enrolment self-check', 'function runPalmCapture()');
 const bankFn = sliceBetween(appSrc, 'function bankCapturedPalm()', "$('palmCapture').addEventListener");
-check('SELFCHECK the self-check is begun exactly once, from bankCapturedPalm (new-enrolment banking), and the enrolment completes only through finishEnrolSelfCheck',
-  (appSrc.match(/beginEnrolSelfCheck\(\)/g) || []).length === 2 && // definition + the one call
-  bankFn.indexOf('beginEnrolSelfCheck();') !== -1 &&
-  scBlock.slice(scBlock.indexOf('function finishEnrolSelfCheck()')).indexOf("advanceFrom('palm');") !== -1);
+check('SELFCHECK REMOVED (v97, Chairman 2026-11-29 19:23): banking completes the enrolment directly — bankCapturedPalm calls advanceFrom, and no self-check entry point exists anywhere in the app',
+  bankFn.indexOf("advanceFrom('palm');") !== -1 &&
+  appSrc.indexOf('beginEnrolSelfCheck') === -1 &&
+  appSrc.indexOf('finishEnrolSelfCheck') === -1);
 check('SELFCHECK the topup and re-registration flows never touch the self-check (new enrolments only)',
   sliceBetween(appSrc, 'function runTopupCapture', '/* ---------------- v53 owner re-registration').indexOf('SelfCheck') === -1 &&
   sliceBetween(appSrc, 'v53 owner re-registration', '/* ---------------- Registry').indexOf('SelfCheck') === -1);
-check('SELFCHECK the confirmation runs the REAL streamVerifyPalm with the PLAIN verdict — no strictMoney option is passed (the block\u2019s only strictMoney mention is the comment stating it is NOT applied)',
-  scBlock.indexOf("streamVerifyPalm($('palmVideo'), $('palmStatus'), probe, [], null, function () {}, control)") !== -1 &&
-  scBlock.indexOf('strictMoney:') === -1 && scBlock.indexOf('strictMoney is NOT') !== -1 &&
-  scBlock.indexOf('var probe = { id: \'\', name: enroll.details ? enroll.details.name : \'\', palmProfile: enroll.palm };') !== -1);
-check('SELFCHECK pass completes the enrolment and clears any weak mark (the fresh-presentation evidence wins over the holdout)',
-  sliceBetween(scBlock, 'var verified = !!(out.r && out.r.verified);', 'function skipEnrolSelfCheck').indexOf('enrollBankWeak = null;') !== -1 &&
-  sliceBetween(scBlock, 'var verified = !!(out.r && out.r.verified);', 'function skipEnrolSelfCheck').indexOf('finishEnrolSelfCheck();') !== -1);
-check('SELFCHECK fail marks self-check-failed and offers re-capture / keep — it never silently keeps an unmarked bank and never deletes anything',
-  scBlock.indexOf("enrollBankWeak = { weak: true, reason: 'self-check-failed', ts: Date.now() };") !== -1 &&
-  scBlock.indexOf("renderSelfCheck('failed')") !== -1 &&
-  scBlock.indexOf('id="selfCheckRecapture"') !== -1 && scBlock.indexOf('id="selfCheckKeep"') !== -1 &&
-  scBlock.indexOf('DB.del') === -1 && scBlock.indexOf('deletePerson') === -1 && scBlock.indexOf('wipeBiomData') === -1);
-check('SELFCHECK re-capture reuses the existing capture machinery: it only clears the in-memory bank and re-arms Scan Palm (runPalmCapture + duplicate guard run again untouched)',
-  sliceBetween(scBlock, 'function recaptureEnrolPalm()', 'function finishEnrolSelfCheck()').indexOf('enroll.palm = null;') !== -1 &&
-  sliceBetween(scBlock, 'function recaptureEnrolPalm()', 'function finishEnrolSelfCheck()').indexOf("$('palmCapture').disabled = false;") !== -1 &&
-  sliceBetween(scBlock, 'function recaptureEnrolPalm()', 'function finishEnrolSelfCheck()').indexOf('DB.') === -1);
-check('SELFCHECK skip keeps the profile and marks self-check-skipped; cancel (out.stopped) completes the enrolment the same way — never wedged, never un-banked',
-  scBlock.indexOf("enrollBankWeak = { weak: true, reason: 'self-check-skipped', ts: Date.now() };") !== -1 &&
-  sliceBetween(scBlock, 'if (out.stopped) {', 'var verified =').indexOf("reason: 'self-check-skipped'") !== -1 &&
-  sliceBetween(scBlock, 'if (out.stopped) {', 'var verified =').indexOf('finishEnrolSelfCheck();') !== -1 &&
-  scBlock.indexOf('enrollControl = control;') !== -1);
-check('SELFCHECK the panel states exist in the page and the renderer (offered / checking / passed / failed) with the plain failure wording',
-  htmlSrc.indexOf('id="palmSelfCheck"') !== -1 &&
-  scBlock.indexOf("renderSelfCheck('offered')") !== -1 && scBlock.indexOf("renderSelfCheck('checking')") !== -1 &&
-  scBlock.indexOf("renderSelfCheck('passed')") !== -1 && scBlock.indexOf('did not match') !== -1 &&
-  scBlock.indexOf('One more scan — confirm your palm works') !== -1);
+check('SELFCHECK REMOVED (v97): no confirmation stream is wired into enrolment — the self-check runner and its probe construction are gone (streamVerifyPalm itself is untouched and still serves every real scan)',
+  appSrc.indexOf('runEnrolSelfCheck') === -1 &&
+  appSrc.indexOf('palmProfile: enroll.palm };') === -1);
+check('SELFCHECK REMOVED (v97): no weak mark can be produced by enrolment any more — the self-check-failed / self-check-skipped mark assignments are gone (the mark reader for pre-v97 records stands, pinned by the MARK checks above)',
+  appSrc.indexOf("reason: 'self-check-failed'") === -1 &&
+  appSrc.indexOf("reason: 'self-check-skipped'") === -1);
+check('SELFCHECK REMOVED (v97): the fail panel and its re-capture / keep offers are gone from the page and the app',
+  appSrc.indexOf('selfCheckRecapture') === -1 && appSrc.indexOf('selfCheckKeep') === -1 &&
+  appSrc.indexOf('renderSelfCheck') === -1);
+check('SELFCHECK REMOVED (v97): the re-capture path is gone — recaptureEnrolPalm no longer exists (the ordinary capture machinery it reused is untouched)',
+  appSrc.indexOf('recaptureEnrolPalm') === -1);
+check('SELFCHECK REMOVED (v97): skipEnrolSelfCheck is gone; enrolment can no longer be wedged or marked by a confirmation step — banking flows straight to finishEnrollment via advanceFrom',
+  appSrc.indexOf('skipEnrolSelfCheck') === -1 &&
+  bankFn.indexOf("advanceFrom('palm');") !== -1);
+check('SELFCHECK REMOVED (v97): the panel itself is gone — no #palmSelfCheck element in the page and no renderer in the app',
+  htmlSrc.indexOf('id="palmSelfCheck"') === -1 &&
+  appSrc.indexOf('palmSelfCheck') === -1 &&
+  appSrc.indexOf('One more scan — confirm your palm works') === -1);
 
 /* ---------------- self-check recording: frozen schema ---------------- */
-check('RECORD the self-check scan record rides kind verify + the result value space, written only when a scan actually ran (never for skip/stop)',
-  appSrc.indexOf("Sync.noteScan({ kind: 'verify', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), edccScore: sc.edcc, palmnetScore: sc.neural, result: sc.verified ? 'Self-Check Verified' : 'Self-Check Denied' });") !== -1 &&
-  appSrc.indexOf('if (sc && sc.ran && !sc.stopped) {') !== -1);
+check('RECORD REMOVED (v97): no self-check scan record is written at enrolment — the Self-Check Verified/Denied noteScan call is gone (the frozen schema itself is unchanged, pinned by the next check)',
+  appSrc.indexOf("'Self-Check Verified' : 'Self-Check Denied'") === -1 &&
+  appSrc.indexOf('Self-Check Verified') === -1);
 check('RECORD B.syncScanRecord emits the self-check record with EXACTLY the frozen field set (marker in result only)',
   (function () {
     const rec = B.syncScanRecord({ kind: 'verify', profileName: 'Gate', biomId: 'TSG-BIO-9', hand: 'left', edccScore: 0.5, palmnetScore: null, result: 'Self-Check Verified' });
@@ -214,10 +214,10 @@ check('RECORD B.syncScanRecord emits the self-check record with EXACTLY the froz
     const keys = Object.keys(rec).sort().join(',');
     return keys === 'biomId,edccScore,hand,kind,palmnetScore,profileName,result' && rec.result === 'Self-Check Verified';
   })());
-check('RECORD the enrolment log row carries the holdout + self-check evidence in the existing measured field',
-  appSrc.indexOf("measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Enrolment self-check: ' + scText") !== -1 &&
+check('RECORD the enrolment log row carries the holdout evidence in the existing measured field (v97: the confirmation-scan wording states the removal; the holdout frame is picked beside the bank embeds and checked exactly as before)',
+  appSrc.indexOf("measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Confirmation scan: not required") !== -1 &&
   bankFn.indexOf('holdoutMeasuredText(enrollHoldout)') !== -1 &&
-  bankFn.indexOf('B.burstHoldoutFrame(res.results, sel)') !== -1 &&
+  sliceBetween(appSrc, 'function runPalmCapture()', "$('palmCapture').addEventListener").indexOf('B.burstHoldoutFrame(res.results, sel)') !== -1 &&
   bankFn.indexOf('B.burstHoldoutCheck(holdoutFrame, enroll.palm,') !== -1);
 
 /* ---------------- weak-bank guidance: display-only ---------------- */
