@@ -74,7 +74,7 @@ check('LG2 blur exists on panels but never reaches the camera wrap: it stays a s
     return rule.indexOf('background:#0b1a26') !== -1 && rule.indexOf('backdrop-filter') === -1; })());
 check('LG2 version coherence at v92 (app, sw, html, chain length 56)',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 &&
-  swSrc.indexOf('tsg-biom-shell-v108') !== -1 &&
+  swSrc.indexOf('tsg-biom-shell-v109') !== -1 &&
   htmlSrc.indexOf('content="v95"') !== -1 && htmlSrc.indexOf('App v95') !== -1 &&
   B.BIOM_DATA_VERSIONS.length === 59 && B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 

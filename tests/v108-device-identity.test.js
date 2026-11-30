@@ -58,10 +58,10 @@ function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
-check('VERSION app, shell and chain agree at v95 data / v108 shell',
+check('VERSION app, shell and chain agree at v95 data / v109 shell',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v108' &&
-  swSrc.indexOf('tsg-biom-shell-v108') !== -1 &&
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v109' &&
+  swSrc.indexOf('tsg-biom-shell-v109') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
 const engineSrc = appSrc.slice(appSrc.indexOf('/* SYNC-ENGINE-BEGIN'), appSrc.indexOf('/* SYNC-ENGINE-END */'));

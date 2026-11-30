@@ -481,7 +481,7 @@
         <div class="kv" style="margin-top:12px">
           <b>Biom ID:</b> <span id="acBiomId"></span><br>
           <b>Registered palm:</b> <span id="acPalmHand"></span><br>
-          <b>Palm Capture Coverage:</b> <span id="acCoverage">0 of 4</span>
+          <b>Palm Capture Coverage:</b> <span id="acCoverage">0 of 3</span>
         </div>
         <div class="progress" style="margin:10px 0 2px"><i id="acCoverageBar"></i></div>
         <div id="acStrengthenNote"></div>
@@ -918,18 +918,17 @@
     <div class="card">
       <div id="topWho" class="kv"></div>
       <div id="coverageCard" style="margin-top:14px">
-        <div class="covhead"><h2 style="margin:0">Palm Capture Coverage</h2><span class="covcount" id="covCount">0 of 4</span></div>
+        <div class="covhead"><h2 style="margin:0">Palm Capture Coverage</h2><span class="covcount" id="covCount">0 of 3</span></div>
         <div class="progress" style="margin:10px 0 14px"><i id="covBar"></i></div>
         <div class="covtiles">
           <button type="button" class="covtile" data-cov-step="straight"><span class="covtile-name">Straight</span><span class="covtile-state" data-cov-state>Not captured</span></button>
-          <button type="button" class="covtile" data-cov-step="tilt-left"><span class="covtile-name">Tilt left</span><span class="covtile-state" data-cov-state>Not captured</span></button>
-          <button type="button" class="covtile" data-cov-step="tilt-right"><span class="covtile-name">Tilt right</span><span class="covtile-state" data-cov-state>Not captured</span></button>
-          <button type="button" class="covtile" data-cov-step="guided"><span class="covtile-name">Guided view</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+          <button type="button" class="covtile" data-cov-step="tilt-left"><span class="covtile-name">Tilt Left</span><span class="covtile-state" data-cov-state>Not captured</span></button>
+          <button type="button" class="covtile" data-cov-step="tilt-right"><span class="covtile-name">Tilt Right</span><span class="covtile-state" data-cov-state>Not captured</span></button>
         </div>
         <p class="sub" style="margin:12px 0 0">Coverage counts the guided views banked for this palm — a capture count, not a security score.</p>
       </div>
       <div id="guidedBar" class="guidedbar hidden">
-        <div class="guidedbar-top"><span id="guidedStepLabel">Step 1 of 4</span><span class="guideddots" id="guidedDots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></span><button type="button" class="btn small" id="guidedClose">Close</button></div>
+        <div class="guidedbar-top"><span id="guidedStepLabel">Step 1 of 3</span><span class="guideddots" id="guidedDots" aria-hidden="true"><i class="on"></i><i></i><i></i></span><button type="button" class="btn small" id="guidedClose">Close</button></div>
         <div class="guidedview" id="guidedViewName">Straight</div>
         <p class="guidedinstr" id="guidedInstr">Hold your palm straight, facing the camera, fingers together and flat.</p>
       </div>

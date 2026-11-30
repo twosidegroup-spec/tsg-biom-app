@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v108';
+  var BUILD_STAMP = 'v109';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -6039,7 +6039,7 @@
      card itself otherwise re-blur their backdrop on every
      composited camera frame — pure GPU cost riding on top of
      the frame analysis, felt most on the Strengthen page's
-     four guided captures. The streams' promises always
+     guided captures. The streams' promises always
      settle, so the class is added at stream start and removed
      on settlement, on every exit path. */
   function markScanLive() { try { document.body.classList.add('scan-live'); } catch (e) {} }
@@ -8116,10 +8116,15 @@
   camRestarters.enrollPalm = function () { startPalmCamera(); };
   /* v71: enrolment/topup capture settle — clears the money-commit
      hold and delivers a held service-worker update reload. */
-  /* ---------------- v96 Strengthen — the guided four-view session ----------------
+  /* ---------------- v96 Strengthen — the guided view session ----------------
      The design's page 6 (Chairman's order, 2026-11-29): coverage
-     is four named views of the SAME palm — Straight, Tilt left,
-     Tilt right, Guided view. Each view's capture is the real
+     is named views of the SAME palm — Straight, Tilt Left,
+     Tilt Right. (v109, Chairman's order 2026-11-30: the fourth
+     view, "Guided view", is REMOVED — it rendered the identical
+     surface as Straight: the same guide outline at rot 0, only
+     the label and instruction differed, so it asked the user to
+     capture the same view twice. Three views remain.) Each
+     view's capture is the real
      Add Angles burst below (runTopupCapture): the burst is
      guard-checked against the banked palm and banks diverse
      templates exactly as it always has — the session adds no
@@ -8138,9 +8143,8 @@
      always agree. */
   var GUIDED_STEPS = [
     { id: 'straight', name: 'Straight', instr: 'Hold your palm flat and straight, facing the camera, fingers together.', rot: 0 },
-    { id: 'tilt-left', name: 'Tilt left', instr: 'Tilt your palm a little to the left, keeping it open and facing the camera.', rot: -18 },
-    { id: 'tilt-right', name: 'Tilt right', instr: 'Tilt your palm a little to the right, keeping it open and facing the camera.', rot: 18 },
-    { id: 'guided', name: 'Guided view', instr: 'Follow the guide outline — centre your palm inside it and hold still.', rot: 0 }
+    { id: 'tilt-left', name: 'Tilt Left', instr: 'Tilt your palm a little to the left, keeping it open and facing the camera.', rot: -18 },
+    { id: 'tilt-right', name: 'Tilt Right', instr: 'Tilt your palm a little to the right, keeping it open and facing the camera.', rot: 18 }
   ];
   function guidedCoverage(personId) {
     try { var all = JSON.parse(localStorage.getItem('biomGuidedViews') || '{}'); return (all && all[personId]) || {}; }
@@ -8162,8 +8166,8 @@
   function renderCoverage(personId) {
     var cov = guidedCoverage(personId);
     var n = GUIDED_STEPS.filter(function (s) { return !!cov[s.id]; }).length;
-    if ($('covCount')) $('covCount').textContent = n + ' of 4';
-    if ($('covBar')) $('covBar').style.transform = 'scaleX(' + (n / 4) + ')';
+    if ($('covCount')) $('covCount').textContent = n + ' of ' + GUIDED_STEPS.length;
+    if ($('covBar')) $('covBar').style.transform = 'scaleX(' + (n / GUIDED_STEPS.length) + ')';
     document.querySelectorAll('[data-cov-step]').forEach(function (tile) {
       var done = !!cov[tile.dataset.covStep];
       tile.classList.toggle('done', done);
@@ -8186,7 +8190,7 @@
     var step = GUIDED_STEPS[guided.stepIdx];
     var cov = guidedCoverage(guided.personId);
     if ($('guidedBar')) $('guidedBar').classList.remove('hidden');
-    if ($('guidedStepLabel')) $('guidedStepLabel').textContent = 'Step ' + (guided.stepIdx + 1) + ' of 4';
+    if ($('guidedStepLabel')) $('guidedStepLabel').textContent = 'Step ' + (guided.stepIdx + 1) + ' of ' + GUIDED_STEPS.length;
     if ($('guidedViewName')) $('guidedViewName').textContent = step.name;
     if ($('guidedInstr')) $('guidedInstr').textContent = step.instr;
     if ($('guidedDots')) $('guidedDots').innerHTML = GUIDED_STEPS.map(function (s, i) {
@@ -8234,7 +8238,7 @@
       var next = GUIDED_STEPS.findIndex(function (s) { return !cov[s.id]; });
       if (next === -1) {
         guidedReset();
-        toast('All four views captured — palm coverage 4 of 4.');
+        toast('All three views captured — palm coverage 3 of 3.');
       } else {
         guided.stepIdx = next;
         guidedApplyStep();
@@ -9969,7 +9973,30 @@
     // the card closes instead of showing a failure for a scan
     // nobody is looking at any more.
     if (out && out.stopped) { hideWalletScan(); renderWallet(); return; }
-    $('wScanMsg').innerHTML = '<div class="error">' + esc(out && out.fail ? out.fail : 'The scan did not verify. Nothing was authorised.') + '</div>';
+    /* v109 (Order 2 — the Chairman's wording, 2026-11-30): on
+       this customer card a palm that did not match reads
+       exactly "Palm didn't match — unauthorized palm." — the
+       entry scan and the money authorisations (Add Money,
+       Biom Pay) all render through here. It replaces both the
+       old fallback ("The scan did not verify. Nothing was
+       authorised." — the scored non-match outcome carries no
+       fail text, so the fallback WAS the customer wording) and
+       the identify stream's long non-match sentence. Genuine
+       other-cause outcomes keep their own words: a matched
+       palm blocked by the strict money rule, a spoof or
+       liveness verdict, an unreadable palm, a detector or
+       camera failure — each arrives with its fail text and a
+       non-'nomatch' guidance cause, and passes through
+       untouched. The merchant terminal's BLOCKED wording is a
+       different surface and is not touched. */
+    var failText109 = out && typeof out.fail === 'string' && out.fail ? out.fail : null;
+    var cause109 = ScanGuidance.causeOf(out);
+    if (cause109 === 'nomatch' || cause109 === 'hand-gate' ||
+        (failText109 && failText109.indexOf('This palm did not match') === 0) ||
+        (!failText109 && !out)) {
+      failText109 = "Palm didn't match — unauthorized palm.";
+    }
+    $('wScanMsg').innerHTML = '<div class="error">' + esc(failText109 || 'The scan did not verify. Nothing was authorised.') + '</div>';
     // v53: under the message, the measured diagnosis panel.
     // v60: the panel is ALL a failed scan shows here — the
     // v53 owner-recovery entry that used to hang off the
@@ -10962,17 +10989,17 @@
          the Strengthen page writes, so Profile and Strengthen
          always agree. */
       var covN = guidedCoverageCount(me.id);
-      if ($('acCoverage')) $('acCoverage').textContent = covN + ' of 4';
-      if ($('acCoverageBar')) $('acCoverageBar').style.transform = 'scaleX(' + (covN / 4) + ')';
+      if ($('acCoverage')) $('acCoverage').textContent = covN + ' of ' + GUIDED_STEPS.length;
+      if ($('acCoverageBar')) $('acCoverageBar').style.transform = 'scaleX(' + (covN / GUIDED_STEPS.length) + ')';
       /* Fresh design (2026-11-29): while the palm is not fully
          strengthened, Profile says so in plain English with a
          small button straight into Strengthen — the owner's
-         spec for this page. At 4 of 4 the note is gone. */
+         spec for this page. At 3 of 3 the note is gone. */
       var snEl = $('acStrengthenNote');
       if (snEl) {
-        if (enrolled && covN < 4) {
+        if (enrolled && covN < GUIDED_STEPS.length) {
           snEl.innerHTML = '<div class="diagpanel"><div class="diagtitle">Strengthen your palm</div>' +
-            '<div class="diagrow">Your palm is registered, but it is not fully strengthened yet — ' + covN + ' of 4 views captured. Strengthening adds more angles of the same palm, so everyday scans recognise you more easily.</div>' +
+            '<div class="diagrow">Your palm is registered, but it is not fully strengthened yet — ' + covN + ' of 3 views captured. Strengthening adds more angles of the same palm, so everyday scans recognise you more easily.</div>' +
             '<div style="margin-top:10px"><button class="btn small primary" id="acStrengthenNoteBtn">Strengthen your palm</button></div></div>';
           var snBtn = $('acStrengthenNoteBtn');
           if (snBtn) snBtn.addEventListener('click', function () { openTopup(me.id); });
@@ -11335,7 +11362,7 @@
          Strengthen My Palm — the design's page 6. Same real
          Add Angles capture underneath; the presentation is the
          design's: plain-language heading, the coverage card
-         (n of 4 views) and the guided four-view session. The
+         (n of 3 views) and the guided three-view session. The
          owner face keeps the technical heading above. */
       guidedReset();
       if ($('coverageCard')) $('coverageCard').classList.toggle('hidden', topupMode !== 'angles');
