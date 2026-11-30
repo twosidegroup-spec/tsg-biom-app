@@ -64,9 +64,9 @@ const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v109 shell (v109 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v110 shell (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v109'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v110'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
@@ -139,9 +139,11 @@ check('WIRE both denied noteScan surfaces forward the cross fields from the diag
   const wallet = appSrc.indexOf('crossEdccId: out.diag.crossEdccId || null');
   return term !== -1 && wallet !== -1;
 })());
-check('WIRE the spoof records carry no cross fields (a detector conviction is not a cross-match)',
-  appSrc.indexOf("result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn() });") !== -1 &&
-  appSrc.indexOf("result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(),\n          cross") === -1);
+check('WIRE the spoof records carry no cross fields (a detector conviction is not a cross-match; v110 named pin change: the terminal spoof note now also carries the spoof aggregate — evidence, not a cross-match)',
+  (function () {
+    const at = appSrc.indexOf("result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null });");
+    return at !== -1 && appSrc.slice(at, at + 140).indexOf('cross') === -1;
+  })());
 
 /* ---------- Gap 2: the guard gate fixtures ------------------------
    The enrolment path's decision IS B.bankingGuardCheck over the

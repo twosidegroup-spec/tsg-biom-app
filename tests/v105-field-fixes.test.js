@@ -95,10 +95,10 @@ function check(name, cond, extra) {
 {
   const swBuild = (swSrc.match(/const BUILD = '(v[0-9]+)';/) || [])[1] || null;
   const appBuild = (appSrc.match(/var BUILD_STAMP = '(v[0-9]+)';/) || [])[1] || null;
-  check('STAMP this release is v109 in sw.js, app.js and build.txt (the three move together)',
-    swBuild === 'v109' && appBuild === 'v109' && buildTxt.trim() === 'v109',
+  check('STAMP this release is v110 in sw.js, app.js and build.txt (the three move together)',
+    swBuild === 'v110' && appBuild === 'v110' && buildTxt.trim() === 'v110',
     'sw=' + swBuild + ' app=' + appBuild + ' txt=' + buildTxt.trim());
-  check('STAMP the cache name carries v109', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v109';") !== -1);
+  check('STAMP the cache name carries v109', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v110';") !== -1);
   check('STAMP APP_DATA_VERSION stays v95 (migrations key on it)',
     appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1);
 }
@@ -118,9 +118,9 @@ check('EMIT a landed emit clears its pending entry, and only a SEALED record is 
   appSrc.indexOf('delete pendingProfileEmits[sealedCore.biomId];') !== -1 &&
   appSrc.indexOf('function pushProfileCore(sealedCore, seq, mark)') !== -1 &&
   appSrc.indexOf('sealing = deps.encryptProfileCore(core)') !== -1);
-check('EMIT the flush loop stays awake while an emit is pending (flush-end re-arm and the catch both count pending emits)',
+check('EMIT the flush loop stays awake while an emit is pending (flush-end re-arm and the catch both count pending emits; v110 named pin change: the catch counts UNPARKED work — a queue holding only parked items must not spin the ladder)',
   (appSrc.match(/Object\.keys\(pendingProfileEmits\)/g) || []).length >= 3 &&
-  appSrc.indexOf('((queue && queue.length) || Object.keys(pendingProfileEmits).length)') !== -1);
+  appSrc.indexOf('(anyUnparkedWork() || Object.keys(pendingProfileEmits).length)') !== -1);
 check('EMIT the Vault gets one bounded re-init before the seal concedes null (ensureReady)',
   appSrc.indexOf('Vault.ensureReady = function () {') !== -1 &&
   appSrc.indexOf('Vault._ensureReadyTried') !== -1 &&

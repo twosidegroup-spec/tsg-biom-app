@@ -92,9 +92,9 @@ check('BLOCKED the wallet blocked card is still wired',
   appSrc.indexOf('but Add Money, Send Money, Biom Pay and palm scans are stopped') === -1);
 
 /* ---- version coherence ------------------------------------------- */
-check('VERSION app, shell, chain and stamps agree at v95 data / v109 shell (v109 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell, chain and stamps agree at v95 data / v110 shell (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v109'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v110'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&

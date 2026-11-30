@@ -36,7 +36,10 @@
        17:17:39 + 17:19:39 stuck retries), and the flush
        continues to later items;
    (f) a first-time profile write's ownership 403 keeps the
-       v99 latch exactly;
+       v99 latch's protective contract (flag set, never called
+       a revocation, item kept queued, no retry storm) —
+       v110 re-pins the mechanism: the item PARKS instead of
+       head-blocking the flush (see the v110 suite);
    (g) the flush runs inside the wiring's cross-context write
        lock when one is provided, and works without it.
 
@@ -58,10 +61,10 @@ function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
-check('VERSION app, shell and chain agree at v95 data / v109 shell',
+check('VERSION app, shell and chain agree at v95 data / v110 shell',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v109' &&
-  swSrc.indexOf('tsg-biom-shell-v109') !== -1 &&
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v110' &&
+  swSrc.indexOf('tsg-biom-shell-v110') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
 const engineSrc = appSrc.slice(appSrc.indexOf('/* SYNC-ENGINE-BEGIN'), appSrc.indexOf('/* SYNC-ENGINE-END */'));
@@ -227,7 +230,8 @@ async function engineTests() {
   check('REEMIT the queue drains fully — the scan behind the re-emit landed too',
     m.engine.state().queued === 0 && callsE.indexOf('scans') !== -1, callsE.join(','));
 
-  /* (f) a first-time profile ownership 403 keeps the v99 latch */
+  /* (f) a first-time profile ownership 403: the v99 latch's
+     protective contract, v110 mechanism (park, not head-block) */
   let ownCallsF = 0;
   m = makeEngine({
     prefs: { deviceId: 'dev-laptop000001', deviceSecret: 'secret-lap', deviceKey: '' },
@@ -237,7 +241,7 @@ async function engineTests() {
   await tick();
   await m.engine.flush();
   await m.engine.flush();
-  check('LATCH a first-time profile ownership 403 still latches, item queued, no retry storm',
+  check('LATCH (v110 park) a first-time profile ownership 403 sets the ownership state, item queued, no retry storm',
     m.engine.state().bankOwnedElsewhere === true && ownCallsF === 1 && m.engine.state().queued === 1);
 
   /* (g) the write lock is used when provided */

@@ -43,9 +43,9 @@ const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
 /* ---------------- version + shape ------------------------------ */
 (function () {
-  check('VERSION app, shell and chain agree at v95 data / v109 shell (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
+  check('VERSION app, shell and chain agree at v95 data / v110 shell (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
     (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-    swSrc.indexOf('tsg-biom-shell-v109') !== -1 &&
+    swSrc.indexOf('tsg-biom-shell-v110') !== -1 &&
     B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
   const person = { id: 'TSG-BIO-9', name: 'Rig', palmProfile: { v: 4, format: 'packed96', codes: ['QUJD'] } };
@@ -220,7 +220,15 @@ async function engineTests() {
      (the tombstone re-enrolment refusal that froze his phone
      on 2026-11-29) must latch its OWN state, keep the item
      queued, stop further attempts exactly like a revocation —
-     and never wear the revoked words on any surface. */
+     and never wear the revoked words on any surface.
+     v110 amendment: "stop further attempts" is now per-ITEM
+     (the refused item parks) rather than per-FLUSH — the
+     flush-level stop is what starved every record queued
+     behind a refused profile emit on the Chairman's phone
+     (2026-11-30 evening; the v110 suite pins the flow). The
+     assertions below exercise a scan item and hold as
+     written: state set, never a revocation, item queued,
+     exactly one attempt. */
   let ownCalls = 0;
   m = makeEngine({
     prefs: { deviceId: 'dev-own', deviceSecret: 'secret-own', deviceKey: '' },
@@ -242,11 +250,21 @@ async function engineTests() {
   /* v99 (Part G — the Chairman's order, 2026-11-30 00:24):
      the latch SELF-HEALS — revive() (app open / foreground /
      reconnect) clears it and retries with no user action; a
-     fresh refusal re-latches and the record stays queued. */
+     fresh refusal re-latches and the record stays queued.
+     v110 PIN CHANGE (named): the retry-on-revive half of that
+     pin is exactly the seq burn the phone-sync round proved
+     in the field (seven signed attempts, zero records, one
+     evening). A definitively-refused item now PARKS: revive
+     clears the latch flags but makes NO new attempt on the
+     parked item — it stays queued, the ownership truth stays
+     reported, and only an unpark trigger (fresh note for the
+     bank, tombstone knowledge, settings Save) retries it.
+     The self-heal for TRANSIENT refusals is untouched: those
+     items were never parked. */
   const callsBeforeRevive = ownCalls;
   await m.engine.revive();
-  check('REVIVE revive retries a latched outbox with no user action and re-latches on a fresh refusal',
-    ownCalls === callsBeforeRevive + 1 && m.engine.state().bankOwnedElsewhere === true && m.engine.state().queued === 1);
+  check('REVIVE (v110) revive makes no new attempt on a parked item — no seq burn — and the item stays queued with the ownership truth still reported',
+    ownCalls === callsBeforeRevive && m.engine.state().bankOwnedElsewhere === true && m.engine.state().queued === 1);
   m.engine.settingsChanged();
   check('OWNERSHIP settingsChanged also clears the ownership latch',
     m.engine.state().bankOwnedElsewhere === false);

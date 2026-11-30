@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v109';
+  var BUILD_STAMP = 'v110';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1195,7 +1195,14 @@
        The 429 and not-registered paths keep their own
        server-directed delays and do not consume backoff steps. */
     function scheduleBackoff() {
-      if (keyRejected || revoked || bankOwnedElsewhere || seqDesync) return;
+      /* v110: bankOwnedElsewhere no longer suppresses the
+         backoff ladder — an ownership refusal now PARKS its
+         profile item (see the 403 branch in runFlush) instead
+         of latching the flush, so records queued behind it
+         still owe the v88 retry promise. The parked-only
+         queue cannot spin the ladder: runFlush's tail arms
+         backoff only for unparked work or pending emits. */
+      if (keyRejected || revoked || seqDesync) return;
       var delay = Math.min(5 * Math.pow(2, retryAttempt), 300);
       retryAttempt++;
       scheduleRetry(delay);
@@ -1228,6 +1235,33 @@
       Object.keys(core).forEach(function (k) { rec[k] = core[k]; });
       return rec;
     }
+    /* v110: the spoof aggregate's wire shape. The frozen
+       engine record (B.syncScanRecord) has no spoof field, so
+       the aggregate rides as an app-side extra stamped here —
+       the fillRecord precedent (capturedUnderDeviceId,
+       deviceKind). Strictly shaped: a score in [0,1], up to
+       eight short reason strings, bounded frame counters and
+       a closed light-tag enum; anything else is dropped, never
+       guessed at. The server shapes it again on arrival
+       (records.js), so a malformed aggregate can never reach
+       the stored record — and the scan record itself is never
+       refused over its diagnostics. */
+    function spoofShapeOf(sp) {
+      if (!sp || typeof sp !== 'object') return null;
+      var score = sp.score;
+      if (typeof score !== 'number' || !isFinite(score) || score < 0 || score > 1) return null;
+      var out = { score: Math.round(score * 10000) / 10000, reasons: [] };
+      if (Array.isArray(sp.reasons)) {
+        for (var i = 0; i < sp.reasons.length && out.reasons.length < 8; i++) {
+          if (typeof sp.reasons[i] === 'string' && sp.reasons[i]) out.reasons.push(sp.reasons[i].slice(0, 80));
+        }
+      }
+      var fc = sp.framesChecked, ff = sp.framesFlagged;
+      if (typeof fc === 'number' && isFinite(fc) && fc >= 0) out.framesChecked = Math.min(100000, Math.floor(fc));
+      if (typeof ff === 'number' && isFinite(ff) && ff >= 0) out.framesFlagged = Math.min(100000, Math.floor(ff));
+      if (sp.lightTag === 'bright' || sp.lightTag === 'indoor' || sp.lightTag === 'dim') out.lightTag = sp.lightTag;
+      return out;
+    }
     function noteScan(fields) {
       if (!active()) return false;
       /* v74: stamp the record with the scan's real measured
@@ -1247,6 +1281,13 @@
       var core = deps.B.syncScanRecord(fields);
       if (!core) return false;
       var rec = fillRecord(core, fields && typeof fields.ts === 'number' ? fields.ts : deps.now());
+      /* v110: a spoof outcome's aggregate rides the record
+         (see spoofShapeOf) — a future liveness ruling (the L1
+         glare question) must be evidence-based, and tonight's
+         false-spoof on the Chairman's own palm reached the
+         server with no signals at all. */
+      var spoofWire = spoofShapeOf(fields && fields.spoof);
+      if (spoofWire) rec.spoof = spoofWire;
       ensureLoaded().then(function () {
         queue.push({ type: 'scan', record: rec });
         persist();
@@ -1650,6 +1691,36 @@
       var ix = queue ? queue.indexOf(item) : -1;
       if (ix !== -1) queue.splice(ix, 1);
     }
+    /* v110: a parked item is a profile emit the server has
+       definitively refused (ownership). It stays IN the
+       persisted outbox — never silently dropped — but costs
+       no further requests until an unpark trigger fires: a
+       fresh noteProfile for the same bank (pushProfileCore's
+       dedupe replaces the item), the bank becoming known-
+       tombstoned (the flush loop un-parks it so it can ride
+       the re-enrol path), or a settings Save (settingsChanged
+       un-parks all — the v99 resolve-and-retry step). */
+    function anyParkedProfile() {
+      if (!queue) return false;
+      for (var i = 0; i < queue.length; i++) {
+        if (queue[i] && queue[i].type === 'profile' && queue[i].parked) return true;
+      }
+      return false;
+    }
+    function anyParkedItem() {
+      if (!queue) return false;
+      for (var i = 0; i < queue.length; i++) {
+        if (queue[i] && queue[i].parked) return true;
+      }
+      return false;
+    }
+    function anyUnparkedWork() {
+      if (!queue) return false;
+      for (var i = 0; i < queue.length; i++) {
+        if (queue[i] && !queue[i].parked) return true;
+      }
+      return false;
+    }
     function flush() {
       /* v108: every sequence-allocating run serialises through
          the wiring's cross-context write lock when one is
@@ -1665,7 +1736,12 @@
       return runFlush();
     }
     function runFlush() {
-      if (flushing || keyRejected || revoked || bankOwnedElsewhere || seqDesync || !active()) return Promise.resolve(state());
+      /* v110: bankOwnedElsewhere is no longer a flush gate.
+         It stays a state() truth (the server holds a bank
+         under another device), but the refusal's item is
+         parked, not latched — scans and other banks' items
+         must flow while one bank's ownership is unresolved. */
+      if (flushing || keyRejected || revoked || seqDesync || !active()) return Promise.resolve(state());
       flushing = true;
       return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
         /* v105: a profile emit waiting on its seal is retried
@@ -1701,6 +1777,7 @@
            deferred to here and re-queued at the end of the run —
            see the blocked branch below. */
         var deferredTombstones = [];
+        var deferredParked = [];
         while (queue.length) {
           var item = queue[0];
           /* v106 (Item 1): ENROL-SCAN HOIST. The API's tombstone
@@ -1724,6 +1801,30 @@
             if (hoistIx > 0) {
               var hoisted = queue.splice(hoistIx, 1)[0];
               queue.unshift(hoisted);
+              continue;
+            }
+          }
+          /* v110 PARKED items: an item the server already
+             refused (ownership) is rotated aside for this
+             pass — zero requests, zero seq. Two knowledge
+             un-parks: a PROFILE emit whose bank has since
+             become known-tombstoned un-parks and rides the
+             normal path (the body stamping below adds
+             reenrol:true; the v106 claim/evidence checks
+             still govern); a TOMBSTONE whose bank is already
+             known-tombstoned is complete — the server holds
+             the deletion — and is dropped like the F5 emit.
+             The item otherwise stays in the persisted outbox. */
+          if (item.parked) {
+            if (item.type === 'profile' && item.record && tombstonedIds[item.record.biomId]) {
+              delete item.parked;
+            } else if (item.type === 'tombstone' && item.record && tombstonedIds[item.record.biomId]) {
+              dropItem(item);
+              await persist();
+              continue;
+            } else {
+              dropItem(item);
+              deferredParked.push(item);
               continue;
             }
           }
@@ -1769,6 +1870,11 @@
             retryAttempt = 0; // v88: an accepted item resets the backoff ladder
             commitSeq(auth.seq);
             dropItem(item);
+            /* v110: a landed profile write heals the ownership
+               truth when no parked emit remains — the status
+               stops reporting a bank held elsewhere once this
+               device demonstrably owns its queued banks. */
+            if (item.type === 'profile' && !anyParkedProfile()) bankOwnedElsewhere = false;
             lastSyncTs = deps.now();
             lastError = '';
             if (isProfile && versions) {
@@ -1948,7 +2054,46 @@
               await persist();
               continue;
             }
-            if (isOwnershipRefusal(errBody)) { bankOwnedElsewhere = true; lastError = 'bank belongs to another device'; }
+            if (isOwnershipRefusal(errBody)) {
+              bankOwnedElsewhere = true; lastError = 'bank belongs to another device';
+              /* v110: a FIRST-TIME profile emit refused for
+                 ownership is PARKED, not latched (the v110
+                 phone-sync round, proven in a real-browser rig
+                 against the real API: the v99 latch head-
+                 blocked the FIFO outbox — every scan queued
+                 behind the emit never sent, and every revive
+                 burned one signing sequence retrying the head
+                 item: seven burns in one evening on the
+                 Chairman's phone, zero records landed). The
+                 v99 protective purposes are preserved: the
+                 refusal is still never called a revocation,
+                 the emit is never dropped (it stays in the
+                 persisted outbox, parked), and no retry storm
+                 follows — a parked item costs zero requests
+                 until an unpark trigger (fresh note, tombstone
+                 knowledge, settings Save). Security is
+                 unchanged: the server still refuses the write;
+                 only the v106 enrol-claim and v109 Banked-
+                 topup evidence paths can ever land a non-owner
+                 profile write. The park covers profile, scan
+                 and tombstone items alike (the shipped API
+                 sends this body only for profile writes, but
+                 no item class may retry-storm a definitive
+                 refusal); a parked tombstone is additionally
+                 replaced by any fresh queueTombstones call for
+                 the same bank, which filters it out and queues
+                 a fresh unparked item — the Delete All promise
+                 keeps a live route. Research items keep the
+                 latch-and-break (their endpoint never sends
+                 this body). */
+              if (item.type === 'profile' || item.type === 'scan' || item.type === 'tombstone') {
+                item.parked = 'ownership';
+                dropItem(item);
+                deferredParked.push(item);
+                await persist();
+                continue;
+              }
+            }
             else { revoked = true; lastError = 'device revoked'; }
             break;
           }
@@ -1981,6 +2126,14 @@
           for (var dt = 0; dt < deferredTombstones.length; dt++) queue.push(deferredTombstones[dt]);
           await persist();
         }
+        /* v110: parked profile items re-join the tail in the
+           same pass shape — they remain queued (and persisted)
+           for their unpark triggers, behind everything that
+           can still move. */
+        if (deferredParked.length) {
+          for (var dp = 0; dp < deferredParked.length; dp++) queue.push(deferredParked[dp]);
+          await persist();
+        }
         /* v105: retry the seal-waiting profile emits once more
            at the end of the flush — the vault may have come up
            during this flush's own network time. An emit that
@@ -1997,15 +2150,18 @@
            event. The latch guard mirrors flush()'s own entry. */
         if (flushAgain) {
           flushAgain = false;
-          if (queue && queue.length && !keyRejected && !revoked && !bankOwnedElsewhere && !seqDesync && active()) return runFlush();
+          if (queue && queue.length && !keyRejected && !revoked && !seqDesync && active()) return runFlush();
         }
         return state();
       }).catch(function () {
         flushing = false;
         /* v88: even an unexpected engine error leaves a queued
            record with a scheduled next attempt, never stranded.
-           v105: a seal-waiting profile emit counts too. */
-        if (active() && ((queue && queue.length) || Object.keys(pendingProfileEmits).length)) scheduleBackoff();
+           v105: a seal-waiting profile emit counts too.
+           v110: a queue holding ONLY parked items does not
+           count — parked items wait for their unpark triggers,
+           not for the backoff ladder. */
+        if (active() && (anyUnparkedWork() || Object.keys(pendingProfileEmits).length)) scheduleBackoff();
         return state();
       });
     }
@@ -2401,7 +2557,7 @@
       return {
         on: !!prefs().on, configured: configured(),
         queued: queue ? queue.length : 0,
-        keyRejected: keyRejected, revoked: revoked, bankOwnedElsewhere: bankOwnedElsewhere, seqDesync: seqDesync,
+        keyRejected: keyRejected, revoked: revoked, bankOwnedElsewhere: bankOwnedElsewhere || anyParkedItem(), seqDesync: seqDesync,
         blocked: blocked, blockedBiomId: blockedBiomId,
         /* v89: the own block's story, for the wallet banner. */
         blockedReason: blockedReason, blockedTs: blockedTs, blockedBy: blockedBy,
@@ -2427,7 +2583,7 @@
       if (!p.on) return { kind: 'off', text: 'Sync off', next: '' };
       if (!(p.endpoint && hasCred(p))) return { kind: 'setup', text: 'Sync needs setup', next: 'Open Scan Sync settings and add the server endpoint and device key.' };
       if (blocked) return { kind: 'blocked', text: 'Sync stopped — this account is blocked', next: 'An admin must unblock this account before its records can sync.' };
-      if (bankOwnedElsewhere) return { kind: 'error', text: 'Sync stopped — this palm bank belongs to another device', next: 'This device has NOT been revoked. Once the bank ownership is resolved on the server, Save settings in Scan Sync, then tap Sync now.' };
+      if (bankOwnedElsewhere || anyParkedItem()) return { kind: 'error', text: 'Bank update held — this palm bank belongs to another device', next: 'This device has NOT been revoked, and scan records still sync. Once the bank ownership is resolved on the server, Save settings in Scan Sync, then tap Sync now to retry the bank update.' };
       if (revoked) return { kind: 'error', text: 'Sync stopped — this device was revoked', next: 'Ask the server admin to un-revoke this device, or register again in Scan Sync settings.' };
       if (keyRejected) return { kind: 'error', text: 'Sync stopped — the server rejected this device key', next: 'Check the device key in Scan Sync settings, then Save settings.' };
       if (seqDesync) return { kind: 'error', text: 'Sync stopped — this device needs re-registering', next: 'Save settings in Scan Sync, then tap Sync now.' };
@@ -2444,7 +2600,7 @@
       if (!s.on) return 'Off';
       if (!s.configured) return 'On — endpoint URL and device key needed';
       if (s.blocked) return 'This account has been blocked — the server refuses its scans, profile updates and payments, and sync for this account is stopped, until an admin unblocks it';
-      if (s.bankOwnedElsewhere) return 'Sync stopped — the server holds this palm bank under another device. This device has NOT been revoked; once the bank ownership is resolved, Save settings in Scan Sync, then tap Sync now';
+      if (s.bankOwnedElsewhere) return 'Bank update held — the server holds this palm bank under another device. This device has NOT been revoked and scan records still sync; once the bank ownership is resolved, Save settings in Scan Sync, then tap Sync now to retry the bank update';
       if (s.revoked) return 'This device has been revoked on the server — sync is stopped until the server admin un-revokes it or this device registers again';
       if (s.keyRejected) return 'Key rejected by the server — check the device key, then Save settings';
       if (s.seqDesync) return 'This device needs re-registering — its signing sequence is out of step. Save settings, then tap Sync now';
@@ -2455,6 +2611,11 @@
       keyRejected = false;
       revoked = false;
       bankOwnedElsewhere = false; // v99: a settings Save is the resolve-and-retry step for the ownership latch too (his restore path)
+      /* v110: the same deliberate Save un-parks parked profile
+         emits, so each gets exactly one fresh attempt; a fresh
+         refusal re-parks it (one seq per deliberate Save —
+         the owner's explicit action, never a loop). */
+      if (queue) { var unparkedAny = false; for (var uq = 0; uq < queue.length; uq++) { if (queue[uq] && queue[uq].parked) { delete queue[uq].parked; unparkedAny = true; } } if (unparkedAny) persist(); }
       seqDesync = false;
       retryAttempt = 0; // v88: a settings save is a fresh start for the backoff ladder too
       blocked = false;
@@ -6747,7 +6908,7 @@
       logVerification(person, 'palm', 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), 'Spoof / Screen Replay Detected');
       fieldRec(null, null, 'fail', 'rejected', sp.lightTag, { probeHand: scanHand(), profileHand: profileHand });
       Snd.buzz();
-      return finish({ fail: 'Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + sp.reasons.join('; ') + '). Nothing was verified. Present the real hand, live in front of the camera.' });
+      return finish({ fail: 'Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + sp.reasons.join('; ') + '). Nothing was verified. Present the real hand, live in front of the camera.', spoof: spoofDiagOf(sp) });
     }
     function livenessFailOut(lv) {
       fieldRec(null, null, 'fail', 'rejected', tracker.state().lightTag, { probeHand: scanHand(), profileHand: profileHand });
@@ -7389,9 +7550,9 @@
     function spoofOut(sp) {
       DB.put('logs', { ts: Date.now(), personId: '', personName: '(wallet scan)', store: '', method: 'palm', measured: 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
       scanTimerStop('w'); // v74 (Seat 1 fix): freeze at the verdict determination, before the record stamps
-      Sync.noteScan({ kind: 'identify', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected' });
+      Sync.noteScan({ kind: 'identify', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(sp) });
       Snd.buzz();
-      return { fail: 'Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + sp.reasons.join('; ') + '). Nothing was verified. Present the real hand, live in front of the camera.' };
+      return { fail: 'Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + sp.reasons.join('; ') + '). Nothing was verified. Present the real hand, live in front of the camera.', spoof: spoofDiagOf(sp) };
     }
     function livenessFailOut(lv) {
       Snd.buzz();
@@ -8313,7 +8474,7 @@
       if (res.stopped) { $('palmCapture').disabled = false; $('palmStatus').textContent = 'Capture stopped.'; settleCaptureReload(); return; }
       if (res.spoof && res.spoof.spoof) {
         DB.put('logs', { ts: Date.now(), personId: '', personName: '(enrolment attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
-        Sync.noteScan({ kind: 'enrol', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected' });
+        Sync.noteScan({ kind: 'enrol', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(res.spoof) });
         $('palmMsg').innerHTML = '<div class="error">Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + esc(res.spoof.reasons.join('; ')) + '). Nothing was stored. Enrolment requires the real hand, live in front of the camera.</div>';
         $('palmCapture').disabled = false;
         Snd.buzz();
@@ -9115,7 +9276,7 @@
              nothing for a failed scan, so a spoof at the till
              left no server trace at all. */
           if (typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
-            Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn() });
+            Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null });
           }
           Snd.buzz(); $('termResult').innerHTML = '<div class="error">' + esc(out.fail) + '</div>' + scanDiagHTML(out.diag); return;
         }
@@ -9907,6 +10068,25 @@
      from the same outcome object the verdict was built from,
      so the guidance can never contradict the verdict. Pure:
      the suite drives it over fabricated outcomes. */
+  /* v110: the spoof aggregate's note shape. The scan
+     factories compute a rich aggregate (score, reasons,
+     frame counters, light tag) but, before v110, only the
+     local DB log line ever saw it — the synced scan record
+     carried the verdict text and null scores, so a false
+     spoof on a genuine palm reached the server with no
+     evidence attached. This projects the aggregate onto the
+     fields Sync.noteScan shapes onto the record (the engine
+     re-validates in spoofShapeOf; the server shapes again). */
+  function spoofDiagOf(sp) {
+    if (!sp || typeof sp !== 'object' || typeof sp.score !== 'number') return null;
+    return {
+      score: sp.score,
+      reasons: Array.isArray(sp.reasons) ? sp.reasons.slice() : [],
+      framesChecked: typeof sp.framesChecked === 'number' ? sp.framesChecked : undefined,
+      framesFlagged: typeof sp.framesFlagged === 'number' ? sp.framesFlagged : undefined,
+      lightTag: typeof sp.lightTag === 'string' ? sp.lightTag : undefined
+    };
+  }
   function createScanGuidance() {
     var LINES = {
       'detector': 'Wait a few seconds, then tap Scan again — the detector loads once and then stays ready.',
@@ -10056,7 +10236,7 @@
       var meSpoof = walletSessionPerson() || entryFor;
       if (meSpoof) {
         scanTimerStop('w');
-        Sync.noteScan({ kind: ctx.syncKind, profileName: meSpoof.name, biomId: meSpoof.id, hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn() });
+        Sync.noteScan({ kind: ctx.syncKind, profileName: meSpoof.name, biomId: meSpoof.id, hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null });
         spoofAttributed = true;
       }
     }
@@ -10072,6 +10252,7 @@
       var entryResult = 'Denied';
       if (entryFor) {
         if (out.detectorFailed) entryResult = 'Denied — Scanner Not Ready';
+        else if (out.diag && out.diag.handGate) entryResult = 'Denied — Wrong Hand';
         else if (out.r && typeof out.r.reason === 'string' && out.r.reason.indexOf('liveness could not be confirmed') !== -1) entryResult = 'Denied — Liveness Not Confirmed';
       }
       Sync.noteScan({ kind: ctx.syncKind, profileName: entryFor ? entryFor.name : '', biomId: entryFor ? entryFor.id : '', hand: out.diag.probeHand || null, edccScore: typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: typeof out.diag.neural === 'number' ? out.diag.neural : null, result: entryFor ? entryResult : 'Denied',
@@ -11435,7 +11616,7 @@
       if (res.stopped) { $('topStatus').textContent = 'Capture stopped.'; return; }
       if (res.spoof && res.spoof.spoof) {
         DB.put('logs', { ts: Date.now(), personId: '', personName: '(add-angles attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
-        Sync.noteScan({ kind: 'topup', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected' });
+        Sync.noteScan({ kind: 'topup', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(res.spoof) });
         $('topMsg').innerHTML = '<div class="error">Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand (' + esc(res.spoof.reasons.join('; ')) + '). Nothing was changed.</div>';
         Snd.buzz();
         return;
@@ -11739,7 +11920,7 @@
         if (res.spoof && res.spoof.spoof) {
           DB.put('logs', { ts: Date.now(), personId: '', personName: '(re-registration attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
           scanTimerStop('u'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
-          Sync.noteScan({ kind: 're-register', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected' });
+          Sync.noteScan({ kind: 're-register', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(res.spoof) });
           return 'Spoof / Screen Replay Detected — the ' + stepName + ' capture showed a screen or a recording, not a live hand (' + res.spoof.reasons.join('; ') + '). Nothing was changed.';
         }
         if (!res.burst) return 'No capture burst ran in the ' + stepName + ' step' + (res.hint ? ' (' + res.hint + ')' : '') + ' — nothing was changed. Run the re-registration again.';
