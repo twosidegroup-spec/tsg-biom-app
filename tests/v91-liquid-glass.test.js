@@ -62,9 +62,9 @@ check('GLASS primary buttons carry the light ice-blue gradient at the fresh 16px
 check('GLASS the bottom nav is the floating frosted-glass bar (inset from the screen edges, frosted active tab)',
   cssSrc.indexOf('.nav{position:fixed;left:10px;right:10px;bottom:calc(10px') !== -1 &&
   cssSrc.indexOf('.nav button.active{color:var(--blue-dark);background:rgba(255,255,255,.55)}') !== -1);
-check('GLASS the top bar is the pinned glass app header (brand + settings gear + the notifications bell — NO theme toggle: dark mode removed by the Chairman\u2019s order, 2026-11-29 12:04 — REWORK RE-PIN)',
+check('GLASS the top bar is the pinned glass app header (brand + settings gear — NO theme toggle: dark mode removed by the Chairman\u2019s order, 2026-11-29 12:04; NO notifications bell: the Notifications page was removed by the Chairman\u2019s order, 2026-11-30 05:28 — v101 RE-PIN)',
   cssSrc.indexOf('.topbar{position:sticky;top:0;z-index:40;') !== -1 &&
-  htmlSrc.indexOf('id="topBell"') !== -1 && htmlSrc.indexOf('id="inboxBadge"') !== -1 &&
+  htmlSrc.indexOf('id="topBell"') === -1 && htmlSrc.indexOf('id="inboxBadge"') === -1 &&
   htmlSrc.indexOf('id="topTheme"') === -1 && htmlSrc.indexOf('id="topSettings"') !== -1);
 check('CLEAR the retired blue/iridescent glow colours appear nowhere (no aurora, no glow orbs, no board hexes)',
   cssSrc.indexOf('#1951FC') === -1 && cssSrc.indexOf('#3781FC') === -1 &&

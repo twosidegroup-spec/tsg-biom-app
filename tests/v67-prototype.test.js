@@ -130,8 +130,8 @@ check('WIRING owner lock returns a merchant to the scanner',
 /* ---------- nav sets ---------------------------------------------- */
 (function () {
   const chrome = sliceBetween(appSrc, 'function applyFaceChrome()', 'function enterOwnerMode()');
-  check('NAV the owner face keeps its v66 set (no prototype tabs leak in; v96 adds only the community exclusion)',
-    chrome.indexOf("p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance'") !== -1);
+  check('NAV the owner face keeps its v66 set (no prototype tabs leak in; v96 adds only the community exclusion; v101 RE-PIN: the inbox exclusion is gone with the Notifications page itself — Chairman\\u2019s order, 2026-11-30 05:28)',
+    chrome.indexOf("p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'settings' && p !== 'scanner' && p !== 'balance'") !== -1);
   check('NAV the customer role shows the design\u2019s four tabs — Home / Activity / Community / Profile; the merchant role Scanner / Balance (v96 re-pin, Chairman\u2019s order 2026-11-29)',
     chrome.indexOf("(p === 'wallet' || p === 'activity' || p === 'community' || p === 'account')") !== -1 &&
     chrome.indexOf("(p === 'scanner' || p === 'balance')") !== -1);
@@ -139,8 +139,9 @@ check('WIRING owner lock returns a merchant to the scanner',
     ['wallet', 'activity', 'community', 'account', 'dashboard', 'enroll', 'terminal', 'registry', 'more', 'scanner', 'balance']
       .every(function (p) { return html.indexOf('data-page="' + p + '"') !== -1; }) &&
     html.indexOf('data-page="inbox"') === -1 && html.indexOf('data-page="settings"') === -1);
-  check('NAV the Inbox tab carries the unread badge element',
-    html.indexOf('id="inboxBadge"') !== -1 && appSrc.indexOf('function updateInboxBadge()') !== -1);
+  check('NAV no Inbox badge remains — the Community nav button carries the chat unread badge instead (v101 RE-PIN: Notifications removed, Chairman\\u2019s order, 2026-11-30 05:28; chat badge ordered 2026-11-30 05:35)',
+    html.indexOf('id="inboxBadge"') === -1 && appSrc.indexOf('function updateInboxBadge()') === -1 &&
+    html.indexOf('id="commBadge"') !== -1 && appSrc.indexOf('function updateCommBadge()') !== -1);
 })();
 
 /* ---------- wallet home structure --------------------------------- */
@@ -246,10 +247,10 @@ function fakeInboxStore() {
     sliceBetween(appSrc, 'function spoofOut', 'function livenessFailOut').indexOf('Inbox') === -1);
   check('INBOX-WIRING events persist per profile in the meta store (outside the synced bank shape)',
     appSrc.indexOf("DB.getMeta('inbox:' + personId, [])") !== -1 && appSrc.indexOf("DB.setMeta('inbox:' + personId, events)") !== -1);
-  check('INBOX the page renders, groups by day and marks read on open',
-    html.indexOf('id="page-inbox"') !== -1 && appSrc.indexOf('function renderInbox()') !== -1 &&
-    appSrc.indexOf('function inboxDayLabel(ts)') !== -1 && appSrc.indexOf('Inbox.markAllRead(me.id)') !== -1 &&
-    html.indexOf('You are all caught up.') !== -1);
+  check('INBOX the Notifications page is REMOVED — no page, no renderer, no route (v101 RE-PIN, Chairman\\u2019s order, 2026-11-30 05:28: "Notification page shorao, lagbe na, jehetu activity page ache"); the internal event log above stays as bookkeeping',
+    html.indexOf('id="page-inbox"') === -1 && appSrc.indexOf('function renderInbox()') === -1 &&
+    appSrc.indexOf('function inboxDayLabel(ts)') === -1 && appSrc.indexOf('Inbox.markAllRead(me.id)') === -1 &&
+    html.indexOf('You are all caught up.') === -1 && appSrc.indexOf("if (page === 'inbox')") === -1);
 
   /* ---------- settings wiring -------------------------------------- */
   check('SETTINGS the page and its four rows exist as designed',
@@ -320,8 +321,11 @@ function fakeInboxStore() {
   check('FIX Create another account after a completed enrolment presents the fresh form (go(enroll) resets a resting Done step, never an in-progress one)',
     sliceBetween(appSrc, "if (page === 'enroll') {", 'window.scrollTo(0, 0);').indexOf("if (!enroll.details && !$('enroll-done').classList.contains('hidden'))") !== -1 &&
     sliceBetween(appSrc, "if (page === 'enroll') {", 'window.scrollTo(0, 0);').indexOf("setStep('details')") !== -1);
-  check('FIX the enrolment Done screen states the palm truthfully for current (v4) profiles',
-    appSrc.indexOf('bit-packed templates banked, movement-checked') !== -1);
+  check('FIX the enrolment Done screen states the palm truthfully for current (v4) profiles (v101 RE-PIN: short labelled lines only, no template diagnostics — Chairman\\u2019s clutter orders, 2026-11-30 01:21 + 05:28)',
+    appSrc.indexOf('bit-packed templates banked, movement-checked') === -1 &&
+    appSrc.indexOf('EDCC competitive code') === -1 &&
+    appSrc.indexOf("<b>Palm:</b> ' + (person.palmProfile ? 'Enrolled' : 'Not enrolled')") !== -1 &&
+    appSrc.indexOf('<b>Demo wallet:</b> Created — balance BDT 0') !== -1);
 
   /* ---------- the camera law (Chairman's order, 2026-11-26) ---------
      On his phone the scanner auto-switched cameras in a loop:

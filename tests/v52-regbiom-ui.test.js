@@ -117,19 +117,20 @@ check('ACCOUNT the Palm Identity card carries Biom ID, registered palm and statu
   htmlSrc.indexOf('My Palm Identity') !== -1 && htmlSrc.indexOf('id="acBiomId"') !== -1 &&
   htmlSrc.indexOf('id="acPalmHand"') !== -1 && htmlSrc.indexOf('id="acPalmStatus"') !== -1 &&
   htmlSrc.indexOf('id="acPalmActions"') !== -1);
-check('ACCOUNT the settings list is complete (info, linked, limit, security, notifications, language, help, log out)',
-  ['Personal Information', 'Linked Wallets', 'Daily Limit', 'Security', 'Notifications', 'Language', 'Help and Support', 'Log Out']
-    .every(function (s) { return htmlSrc.indexOf(s) !== -1; }));
+check('ACCOUNT the settings list is complete (info, linked, limit, security, language, help, log out — v101 RE-PIN: the Notifications row is removed with its page, Chairman\u2019s order, 2026-11-30 05:28)',
+  ['Personal Information', 'Linked Wallets', 'Daily Limit', 'Security', 'Language', 'Help and Support', 'Log Out']
+    .every(function (s) { return htmlSrc.indexOf(s) !== -1; }) &&
+  htmlSrc.indexOf('id="acNotifSwitch"') === -1 && htmlSrc.indexOf('setlbl">Notifications<') === -1);
 check('ACCOUNT Log Out is the existing close-wallet behaviour',
   appSrc.indexOf("$('acLogout').addEventListener('click', function () { closeWalletSession(); go('wallet'); })") !== -1 &&
   appSrc.indexOf('function closeWalletSession()') !== -1 &&
   appSrc.indexOf("$('wCloseWallet').addEventListener('click', closeWalletSession)") !== -1);
-check('ACCOUNT the settings rows stay honest — notifications are the app\u2019s own on-device events behind a working switch, language is a working selector with its scope stated (v96 re-pin, Chairman\u2019s order 2026-11-29)',
-  htmlSrc.indexOf('id="acNotifSwitch"') !== -1 &&
-  htmlSrc.indexOf('nothing leaves the device') !== -1 &&
+check('ACCOUNT the settings rows stay honest — language is a working selector with its scope stated, and NO notifications switch survives as a dead control (v101 RE-PIN: the switch governed only the removed Notifications page — Chairman\u2019s order, 2026-11-30 05:28)',
+  htmlSrc.indexOf('id="acNotifSwitch"') === -1 &&
   htmlSrc.indexOf('id="langEn"') !== -1 && htmlSrc.indexOf('id="langBn"') !== -1 &&
   htmlSrc.indexOf('detailed explanations stay in English in this build') !== -1 &&
-  appSrc.indexOf('function applyLang(') !== -1 && appSrc.indexOf('function applyTheme(') !== -1);
+  appSrc.indexOf('function applyLang(') !== -1 && appSrc.indexOf('function applyTheme(') !== -1 &&
+  appSrc.indexOf('function notifEnabled()') === -1);
 
 /* ---------------- real-data binding --------------------------- */
 check('BIND account reads the palm identity from the real profile (hand, format, neural need)',
@@ -153,7 +154,7 @@ check('BIND empty states are honest lines, not invented rows (v96 re-pin: the de
   htmlSrc.indexOf('No funding account is linked to this wallet yet') === -1 && htmlSrc.indexOf('id="wAddNoAccount"') === -1 &&
   appSrc.indexOf('TSG Biom demo funding (no funding account linked)') !== -1 &&
   appSrc.indexOf('No bKash wallet linked') !== -1 && appSrc.indexOf('No Nagad wallet linked') !== -1 &&
-  htmlSrc.indexOf('No notifications yet') !== -1);
+  htmlSrc.indexOf('No notifications yet') === -1);
 check('BIND the balance eye hides the rendered figure only (store untouched)',
   appSrc.indexOf("balanceHidden ? 'BDT ••••••••' : fmtBDT(w.balance)") !== -1);
 
@@ -183,8 +184,8 @@ check('MONEY amount chips exist for both forms and are wired to their inputs (v9
 check('MONEY both forms show the real balance line (v90: Add and Pay)',
   htmlSrc.indexOf('id="wAddBalance"') !== -1 && htmlSrc.indexOf('id="wPayBalance"') !== -1 &&
   htmlSrc.indexOf('id="wSendBalance"') === -1);
-check('MONEY Add Money carries the truthful fee line (the store layer charges none)',
-  htmlSrc.indexOf('Fee') !== -1 && htmlSrc.indexOf('no fee is charged') !== -1);
+check('MONEY Add Money carries the truthful fee line (the store layer charges none — v101 RE-PIN: the restating paragraph is cut under the clutter orders, 2026-11-30 01:21 + 05:28; the Fee row itself carries the fact)',
+  htmlSrc.indexOf('<span>Fee</span><b>BDT 0</b>') !== -1 && htmlSrc.indexOf('no fee is charged') === -1);
 check('MONEY Add authorisation button reads Scan Palm to Add; Pay reads Scan My Palm to Pay (v90: no Send button exists)',
   htmlSrc.indexOf('id="wAddScan">Scan Palm to Add<') !== -1 && htmlSrc.indexOf('id="wPayScan">Scan My Palm to Pay<') !== -1 &&
   appSrc.indexOf('>Scan Palm to Send</button>') === -1);

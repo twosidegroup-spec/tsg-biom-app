@@ -53,7 +53,9 @@
     <div>TSG BIOM<small>TWOSIDE GROUP</small></div>
   </div>
   <div class="spacer"></div>
-  <button class="iconbtn" id="topBell" data-go="inbox" aria-label="Notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4 1.2 5.4 2 6.5H4c.8-1.1 2-2.5 2-6.5"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0"/></svg><span class="navbadge hidden" id="inboxBadge">0</span></button>
+  <!-- v101 (Chairman's order, 2026-11-30 05:28): the Notifications
+       page and its bell are REMOVED — Activity already carries every
+       record. No dead control remains in the header. -->
   <button class="iconbtn" id="topSettings" data-go="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h4M14 17h6"/><circle cx="15" cy="7" r="2.4"/><circle cx="11" cy="17" r="2.4"/></svg></button>
 </header>
 
@@ -65,7 +67,7 @@
 <nav class="nav" id="mainNav">
   <button data-page="wallet" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span data-i18n="navHome">Home</span></button>
   <button data-page="activity" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.1 2"/></svg><span data-i18n="navActivity">Activity</span></button>
-  <button data-page="community" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg><span data-i18n="navCommunity">Community</span></button>
+  <button data-page="community" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-3-.4-4.2-1.1L3 20l1.1-5.3A8.5 8.5 0 1 1 21 11.5Z"/></svg><span data-i18n="navCommunity">Community</span><span class="navbadge hidden" id="commBadge">0</span></button>
   <button data-page="account" data-face="customer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.7-3.4 3.4-5.2 7-5.2s6.3 1.8 7 5.2"/></svg><span data-i18n="navProfile">Profile</span></button>
   <button data-page="dashboard" data-face="owner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>Home</button>
   <button data-page="enroll" data-face="owner"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.5"/><path d="M4 20c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><path d="M18.5 5v6M15.5 8h6"/></svg>regBIOM</button>
@@ -115,7 +117,7 @@
       <h2>Welcome back!</h2>
       <p class="sub">Scan your palm to enter your wallet — the wallet opens only for its own palm.</p>
       <h2 style="margin-top:22px">Choose your wallet</h2>
-      <div id="walletProfilesSkeleton" class="profilecards" aria-hidden="true"><div class="skelcard"></div><div class="skelcard"></div></div>
+      <div id="walletProfilesSkeleton" class="profilecards" role="status"><div class="skelcard"></div><div class="skelcard"></div><p class="skeltext">Loading your wallets…</p></div>
       <div id="walletProfiles" class="profilecards"></div>
       <p class="sub" style="margin-top:16px">New here? <button class="btn small" data-go="enroll">Register your palm</button></p>
     </div>
@@ -180,7 +182,6 @@
       <p class="balanceline" id="wAddProjected" style="margin-top:10px"></p>
       <p class="balanceline" id="wAddFromLine" style="margin-top:10px"></p>
       <div class="feerow"><span>Fee</span><b>BDT 0</b></div>
-      <p class="sub" style="margin:0">Demo money moves inside this app only — no fee is charged and no real account is contacted.</p>
       <div id="wAddMsg" style="margin-top:12px"></div>
       <div class="row" style="margin-top:14px">
         <div><button class="btn" id="wAddBack">Back</button></div>
@@ -302,48 +303,51 @@
     </div>
     <div id="communityOpen" class="hidden">
       <div class="commtabs" role="tablist" aria-label="Community chats">
-        <button type="button" class="commtab on" id="commTabGeneral" role="tab">Community</button>
-        <button type="button" class="commtab" id="commTabSupport" role="tab">Support</button>
+        <button type="button" class="commtab on" id="commTabGeneral" role="tab">Community<span class="tabbadge hidden" id="commBadgeGeneral">0</span></button>
+        <button type="button" class="commtab" id="commTabSupport" role="tab">Support<span class="tabbadge hidden" id="commBadgeSupport">0</span></button>
       </div>
-      <div class="card chatcard">
-        <div id="chatThread" class="chatthread" aria-live="polite"></div>
-        <div id="chatEmpty" class="hidden">
-          <p class="sub" style="margin:0">No messages yet.</p>
-        </div>
-        <div id="voiceRecBar" class="voicerec hidden">
-          <span class="recdot" aria-hidden="true"></span><span id="voiceRecText">Recording… 0.0s</span>
-          <span class="spacer"></span>
-          <button type="button" class="btn small" id="voiceCancel">Cancel</button>
-          <button type="button" class="btn small primary" id="voiceSend">Send voice note</button>
-        </div>
-        <div class="chatcomposer">
-          <button type="button" class="iconbtn micbtn" id="chatMic" aria-label="Record a voice note" title="Voice note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
-          <input id="chatInput" type="text" placeholder="Write a message" aria-label="Write a message">
-          <button type="button" class="btn primary" id="chatSend">Send</button>
-        </div>
-        <div id="chatMsg" style="margin-top:10px"></div>
+      <!-- v101 (Chairman's orders, 2026-11-30 05:32 + 05:35): a full
+           chat box, Messenger-style — no card around the chat. The
+           message list fills the view and scrolls internally; the
+           composer (image + mic + input + Send) is docked at the
+           bottom of the view, directly above the bottom nav. -->
+      <div id="chatThread" class="chatthread" aria-live="polite"></div>
+      <div id="chatEmpty" class="hidden">
+        <p class="sub" style="margin:0">No messages yet.</p>
       </div>
+      <div id="typingRow" class="typingrow hidden"><span id="typingText"></span><span class="typingdots" aria-hidden="true"><i></i><i></i><i></i></span></div>
+      <div id="voiceRecBar" class="voicerec hidden">
+        <span class="recdot" aria-hidden="true"></span><span id="voiceRecText">Recording… 0.0s</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn small" id="voiceCancel">Cancel</button>
+        <button type="button" class="btn small primary" id="voiceSend">Send voice note</button>
+      </div>
+      <div id="chatImgPreview" class="imgpreview hidden">
+        <img id="chatImgPreviewImg" alt="Image to send">
+        <span class="imgpreview-note">Ready to send</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn small" id="chatImgRemove">Remove</button>
+      </div>
+      <div class="chatcomposer">
+        <button type="button" class="iconbtn imgbtn" id="chatImgBtn" aria-label="Send an image" title="Send an image"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 18.5 10 13l3.5 3.5L17 13l2.5 2.7"/></svg></button>
+        <input id="chatImgFile" type="file" accept="image/*" class="hidden" aria-hidden="true" tabindex="-1">
+        <button type="button" class="iconbtn micbtn" id="chatMic" aria-label="Record a voice note" title="Voice note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+        <input id="chatInput" type="text" placeholder="Write a message" aria-label="Write a message">
+        <button type="button" class="btn primary" id="chatSend">Send</button>
+      </div>
+      <div id="chatMsg" style="margin-top:10px"></div>
+    </div>
+    <div id="chatImgView" class="imgview hidden" role="dialog" aria-modal="true" aria-label="Image full view">
+      <img id="chatImgViewImg" alt="Chat image, full view">
+      <button type="button" class="btn imgview-close" id="chatImgViewClose">Close</button>
     </div>
   </section>
 
-  <!-- INBOX (v67) -->
-  <section class="page" id="page-inbox">
-    <h1>Notifications</h1>
-    <div id="inboxLocked" class="card">
-      <h2>No wallet is open</h2>
-      <p class="sub" style="margin:0">Open your wallet first.</p>
-      <button class="btn primary big" data-go="wallet" style="margin-top:14px">Go to My Wallet</button>
-    </div>
-    <div id="inboxOpen" class="hidden">
-      <div class="card seccard" style="margin-top:0">
-        <div id="inboxList"></div>
-        <div id="inboxEmpty" class="hidden">
-          <p class="sub" style="margin:0"><b>No notifications yet.</b></p>
-        </div>
-      </div>
-      <p class="sub" style="margin-top:14px">You are all caught up. Amounts are demo money inside this app — not real funds.</p>
-    </div>
-  </section>
+  <!-- v101 (Chairman's order, 2026-11-30 05:28): the Notifications
+       page is REMOVED — "lagbe na, jehetu activity page ache". Every
+       event it listed is a money record Activity already shows. The
+       internal Inbox event log stays in code (other flows write it);
+       nothing notification-shaped renders to the customer. -->
 
   <!-- SETTINGS (v67) -->
   <section class="page" id="page-settings">
@@ -506,8 +510,10 @@
           <div class="setdetail hidden" id="acDetail-limits"><div class="kv" id="acLimitsBody"></div></div>
           <button class="setrow" data-acct-toggle="security"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 2.8v5.4c0 4.6-3 8-7 9.8-4-1.8-7-5.2-7-9.8V5.8Z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span><span class="setlbl">Security</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>
           <div class="setdetail hidden" id="acDetail-security"><div class="kv" id="acSecBody"></div></div>
-          <div class="setrow setrow-static"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 4 1.4 5.6 2.4 6.6H3.6C4.6 15.6 6 14 6 10Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg></span><span class="setlbl">Notifications</span><span class="setval" id="acNotifVal">On</span><label class="switch"><input type="checkbox" id="acNotifSwitch" checked><span class="switch-track" aria-hidden="true"></span></label></div>
-          <p class="sub" style="margin:8px 0 0">This app's own wallet events on the Notifications page — nothing leaves the device.</p>
+          <!-- v101 (Chairman's order, 2026-11-30 05:28): the Profile
+               Notifications switch is removed with the Notifications
+               page — it governed nothing else, and a dead control
+               must not survive. Wallet events live in Activity. -->
           <div class="setrow setrow-static"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.3 3.6 5.2 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.2-3.6-8.6s1.2-6.3 3.6-8.6Z"/></svg></span><span class="setlbl">Language</span><span class="segctl" role="group" aria-label="Language"><button type="button" id="langEn" class="on">English</button><button type="button" id="langBn">বাংলা</button></span></div>
           <p class="sub" style="margin:8px 0 0">Bangla translates the app's main labels and headings; detailed explanations stay in English in this build.</p>
           <button class="setrow" id="acRowSettings"><span class="setic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6M5.8 5.8l1.8 1.8M16.4 16.4l1.8 1.8M18.2 5.8l-1.8 1.8M7.6 16.4l-1.8 1.8"/></svg></span><span class="setlbl">All settings</span><span class="setval">Biom Pay wallet, research, delete</span><span class="setchev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>

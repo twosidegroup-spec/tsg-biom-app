@@ -260,7 +260,10 @@ td{padding:10px;border-bottom:1px solid rgba(255,255,255,.5);vertical-align:top}
   font-size:14px;max-width:92vw;box-shadow:var(--shadow-l1)}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{
   outline:2px solid var(--accent2);outline-offset:2px}
-.skelcard{height:76px;border-radius:16px;background:rgba(255,255,255,.35);border:1px solid var(--rim)}
+.skelcard{height:76px;border-radius:16px;background:rgba(255,255,255,.35);border:1px solid var(--rim);
+  animation:skelPulse 1.15s ease-in-out infinite alternate}
+@keyframes skelPulse{from{opacity:.45}to{opacity:1}}
+.skeltext{margin:2px 0 0;color:var(--muted);font-size:13.5px;font-weight:600}
 .skelrow{height:44px;border-radius:var(--radius-row);background:rgba(255,255,255,.35);border:1px solid var(--rim)}
 .scanprep{margin:0 0 14px}
 .scanprep p{margin:0 0 8px;font-size:14.5px;line-height:1.55;color:var(--text)}
@@ -410,6 +413,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
    blur, nothing between the user and the live camera. The
    card around it is glass; the stage itself never is. */
 .camwrap{position:relative;border-radius:20px;overflow:hidden;background:#0b1a26;aspect-ratio:4/4.3;
+  /* v101: any scroll that targets a camera block leaves room for
+     the fixed bottom nav (~92px incl. its offset) plus a gap, so
+     the block can always rest fully above the bar, never under it. */
+  scroll-margin-bottom:118px;
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
 /* v98 (Strengthen lag — the Chairman's report, 2026-11-29
    23:52): while a capture stream is live (body.scan-live, set
@@ -499,22 +506,56 @@ body.sheet-open .sheet-backdrop{display:block}
    Two tabs — Community (all enrolled users) and Support
    (direct to the owner). On-device threads; the page itself
    says messages stay on this device for now. */
-.commtabs{display:flex;gap:8px;margin-bottom:14px}
-.commtab{flex:1;background:var(--glass2);border:1px solid var(--rim);color:var(--blue-900);border-radius:14px;
+.commtabs{display:flex;gap:8px;margin-bottom:12px;flex:none}
+.commtab{position:relative;flex:1;background:var(--glass2);border:1px solid var(--rim);color:var(--blue-900);border-radius:14px;
   min-height:48px;padding:10px 16px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:var(--rim-shadow)}
 .commtab.on{background:var(--blue-dark);border-color:var(--blue-dark);color:#fff}
-.chatcard{padding:16px}
-.chatthread{display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;padding:4px 2px}
+.tabbadge{position:absolute;top:-7px;right:-4px;min-width:20px;height:20px;padding:0 6px;border-radius:999px;
+  background:var(--danger);color:#fff;border:2px solid rgba(255,255,255,.9);font-size:11.5px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;line-height:1;z-index:2}
+.tabbadge.hidden{display:none}
+/* v101 (Chairman's orders, 2026-11-30 05:32/05:35): Community is a
+   full chat box. The page becomes a flex column sized to the view
+   between the sticky topbar and the fixed bottom nav (100dvh, so
+   the on-screen keyboard shrinks the box and the composer stays
+   visible above it); the thread takes all remaining height and
+   scrolls internally; the composer is the column's last row —
+   docked, always visible, never inside a card. */
+#page-community.active{display:flex;flex-direction:column;height:calc(100dvh - 204px);min-height:360px}
+#page-community.active>h1,#page-community.active>.sub{flex:none}
+#communityOpen{display:flex;flex-direction:column;flex:1;min-height:0}
+#communityOpen.hidden{display:none}
+.chatthread{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;overflow-y:auto;padding:4px 2px}
 .chatmsg{align-self:flex-start;max-width:82%;background:rgba(255,255,255,.6);border:1px solid var(--rim);
   border-radius:18px 18px 18px 6px;padding:10px 13px;font-size:14.5px;line-height:1.5;box-shadow:var(--rim-shadow)}
 .chatmsg.mine{align-self:flex-end;background:linear-gradient(135deg,#57aae6,#2b7fc4);color:#fff;
   border-radius:18px 18px 6px 18px;border-color:rgba(255,255,255,.5)}
 .chatmeta{font-size:11px;color:var(--muted);margin-top:5px}
 .chatmsg.mine .chatmeta{color:rgba(255,255,255,.75)}
-.chatcomposer{display:flex;gap:9px;align-items:center;margin-top:14px}
-.chatcomposer input{flex:1}
+.chatimg{display:block;max-width:230px;width:100%;height:auto;border-radius:13px;cursor:zoom-in}
+.chatcaption{display:block;margin-top:7px}
+.chatcomposer{display:flex;gap:9px;align-items:center;padding-top:12px;flex:none}
+.chatcomposer input{flex:1;min-width:0}
 .chatcomposer .btn{flex:none}
-.micbtn{width:48px;height:48px}
+.micbtn,.imgbtn{width:48px;height:48px;flex:none}
+.typingrow{display:flex;align-items:center;gap:8px;padding:8px 4px 0;color:var(--muted);font-size:13px;font-weight:600;flex:none}
+.typingrow.hidden{display:none}
+.typingdots{display:inline-flex;gap:4px}
+.typingdots i{width:6px;height:6px;border-radius:50%;background:var(--blue);display:block;animation:typingBlink 1.1s infinite}
+.typingdots i:nth-child(2){animation-delay:.18s}
+.typingdots i:nth-child(3){animation-delay:.36s}
+@keyframes typingBlink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+.imgpreview{display:flex;align-items:center;gap:10px;margin-top:12px;background:var(--glass2);
+  border:1px solid var(--rim);border-radius:14px;padding:8px 10px;flex:none}
+.imgpreview.hidden{display:none}
+.imgpreview img{width:52px;height:52px;object-fit:cover;border-radius:10px;flex:none}
+.imgpreview .imgpreview-note{font-size:13.5px;font-weight:700;color:var(--blue-900)}
+.imgpreview .spacer{flex:1}
+.imgview{position:fixed;inset:0;z-index:120;background:rgba(9,26,40,.92);display:flex;
+  flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px}
+.imgview.hidden{display:none}
+.imgview img{max-width:100%;max-height:calc(100dvh - 140px);border-radius:14px;object-fit:contain}
+.imgview-close{min-width:120px}
 .voicenote{display:flex;align-items:center;gap:9px;background:transparent;border:none;color:inherit;
   font:inherit;cursor:pointer;padding:2px 0}
 .voicenote svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}

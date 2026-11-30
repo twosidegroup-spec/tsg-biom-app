@@ -561,6 +561,25 @@
   var pipelinePrewarmScheduled = false;
   function schedulePipelinePrewarm() {
     if (pipelinePrewarmScheduled) return;
+    /* v101 (Chairman's speed order, 2026-11-30 05:27; the
+       sleep-window UI audit's lazy-load programme): the idle
+       prewarm used to fire on EVERY boot, so a first-time user
+       sitting on the greetings screen paid the full detector
+       assembly — measured on the rig at 24,460,008 bytes of
+       base64 parts fetched plus the PalmNet model, with the
+       long-task storm the decode and hashing produce — before
+       any scan intent existed. The warm-up now belongs to scan
+       intent: every scan surface already kicks
+       Pipeline.enterScanView() as it mounts (wallet, terminal,
+       enrol, the shared scan card), so a cold user warms at the
+       first surface that can actually scan. The boot prewarm
+       survives only for a device whose role is already chosen —
+       that boot routes straight to the picker or the terminal,
+       where a scan is the next action, and the picker dwell is
+       the warm window the v99 entry-speed work relies on. */
+    var roleChosen = false;
+    try { roleChosen = !!RoleMode.get(); } catch (e) { roleChosen = false; }
+    if (!roleChosen) return;
     pipelinePrewarmScheduled = true;
     var run = function () { try { Pipeline.start(); } catch (e) {} };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
@@ -1542,7 +1561,29 @@
             if (item.type === 'profile' && deps.loadPerson && !reemit409[item.record.biomId]) {
               reemit409[item.record.biomId] = true;
               var reemitId = item.record.biomId;
-              deps.loadPerson(reemitId).then(function (person) { if (person) noteProfile(person); }).catch(function () {});
+              var droppedRecord = item.record;
+              /* v101: the re-emit must not depend on the DB
+                 re-read succeeding. If loadPerson resolves null
+                 (or rejects) — the row was removed under the
+                 flush, e.g. by a pull-driven tombstone application
+                 racing a fresh enrolment — the pre-v101 code
+                 re-emitted NOTHING and the profile never landed,
+                 while the enrol scan queued behind it landed
+                 fine. The fallback re-queues the dropped item's
+                 OWN sealed record: the send path re-stamps
+                 baseVersion from the adopted versions map and
+                 reenrol from the persisted tombstone knowledge,
+                 so the revived push is byte-correct. */
+              var reemitFallback = function () {
+                profilePushedSeq[reemitId] = ++profileNoteSeq;
+                queue = queue.filter(function (it) { return !(it.type === 'profile' && it.record.biomId === reemitId); });
+                queue.push({ type: 'profile', record: droppedRecord });
+                persist();
+                scheduleFlush();
+              };
+              deps.loadPerson(reemitId).then(function (person) {
+                if (person) noteProfile(person); else reemitFallback();
+              }).catch(reemitFallback);
             }
             continue;
           }
@@ -2288,11 +2329,25 @@
     /* v62 (B7): the server says this bank was wiped on another
        device — remove this device's copy and say so. */
     applyTombstone: function (biomId) {
-      return DB.remove('people', biomId).then(function () {
-        renderDashboard();
-        fillTerminalPeople();
-        renderWallet();
-        toast('A palm bank was deleted on another device and has been removed here too.');
+      /* v101: never remove a local bank whose profile push is
+         still in the outbox. A pull can land in the window
+         between a fresh enrolment and its first flush; deleting
+         the row there destroyed the very bank the queued push
+         was carrying (and starved the 409 re-emit, which re-read
+         the row). With a push in flight the conflict resolves
+         through the push itself — the 409 adoption + reenrol
+         re-emit — so the removal is skipped for this pull. */
+      return DB.getMeta('syncOutbox', []).then(function (items) {
+        var inflight = (Array.isArray(items) ? items : []).some(function (it) {
+          return it && it.type === 'profile' && it.record && it.record.biomId === biomId;
+        });
+        if (inflight) return;
+        return DB.remove('people', biomId).then(function () {
+          renderDashboard();
+          fillTerminalPeople();
+          renderWallet();
+          toast('A palm bank was deleted on another device and has been removed here too.');
+        });
       });
     },
     onProfileConflict: function () { renderSyncStatus(); },
@@ -3024,7 +3079,16 @@
     if (!Vault.ready || !Array.isArray(rows) || !rows.length) return Promise.resolve(rows);
     return Promise.all(rows.map(function (row) {
       if (!row || typeof row !== 'object' || !row.palmProfile) return row;
-      if (B.bankTemplateState(row).sealed === 0) return row;
+      /* v101: bankTemplateState is called under a guard — the
+         funnel's contract (above) is that it is TOTAL, but this
+         one call sat outside any catch, so a single malformed
+         stored bank rejected the whole DB.all and every surface
+         fed by it (the wallet picker first) rendered nothing.
+         A row whose template state cannot be read now degrades
+         to the row unchanged, exactly like a decrypt failure. */
+      var sealed = -1;
+      try { sealed = B.bankTemplateState(row).sealed; } catch (e) { sealed = -1; }
+      if (sealed === 0) return row;
       return B.bankDecryptPerson(row, vaultDerive)
         .then(function (res) { return res.person; })
         .catch(function () { return row; });
@@ -6877,7 +6941,6 @@
     if (page === 'activity') { renderActivity(); }
     if (page === 'community') { renderCommunity(); }
     if (page !== 'community') { stopVoiceNote(true); }
-    if (page === 'inbox') { renderInbox(); }
     if (page === 'settings') { renderSettings(); }
     if (page === 'balance') { renderMerchantBalance(); }
     if (page === 'dashboard') renderDashboard();
@@ -7043,16 +7106,27 @@
         var scText = 'Not required — registration completed at banking; strengthen anytime from the dashboard Strengthen page';
         DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Enrolment banked. ' + holdoutMeasuredText(scHoldout) + ' Confirmation scan: not required (removed by the Chairman\u2019s 2026-11-29 ruling — registration completes at banking).', result: 'Enrolled' }).catch(function () { return null; });
         setStep('done');
+        /* v101 (Chairman's clutter orders, 2026-11-30 01:21 +
+           05:28, and his 051609 screenshot of this very screen):
+           the Done body is now short labelled lines only. The
+           Palm line's template diagnostics ("bit-packed templates
+           banked, movement-checked" / the EDCC wording), the
+           three-line Strengthen prose (the Strengthen offer card
+           directly below already says it, with its buttons), the
+           Biometric-only limits line and the four-line Demo
+           wallet paragraph are gone; the capture time keeps its
+           label and value, without the parenthetical. The
+           Strengthen FACT is unchanged — registration still
+           completes at banking (the v85 ruling) and the offer
+           card below still routes to Strengthen. */
         $('enrollDoneBody').innerHTML =
           '<b>Name:</b> ' + esc(person.name) + '<br><b>Biom ID:</b> ' + esc(person.id) + '<br>' +
           '<b>Store:</b> ' + esc(person.store) + '<br>' +
-          '<b>Palm:</b> ' + (person.palmProfile && person.palmProfile.v === 3 ? 'Enrolled (palmprint — EDCC competitive code, ' + person.palmProfile.codes.length + ' individual captures, movement-checked)' : person.palmProfile ? 'Enrolled (palmprint — ' + (Array.isArray(person.palmProfile.codes) ? person.palmProfile.codes.length : 0) + ' bit-packed templates banked, movement-checked)' : 'Not enrolled') + '<br>' +
-          '<b>Strengthen:</b> ' + esc(scText) + '<br>' +
+          '<b>Palm:</b> ' + (person.palmProfile ? 'Enrolled' : 'Not enrolled') + '<br>' +
           '<b>Wallet:</b> ' + (person.walletProvider ? esc(person.walletProvider) + ' ' + esc(B.maskWalletNumber(person.walletNumber)) : 'Not linked') + '<br>' +
-          '<b>Biometric-only limits:</b> ' + (person.limits.perTx ? 'BDT ' + Number(person.limits.perTx).toLocaleString() + ' per transaction' : 'No per-transaction limit') + (person.limits.daily ? ', BDT ' + Number(person.limits.daily).toLocaleString() + ' per day' : '') + '<br>' +
           '<b>Palm Loyalty:</b> Active — 0 points<br>' +
-          (ScanTimers.e.hasRun() ? '<b>Palm capture time:</b> ' + ScanTimers.e.elapsedText() + ' (the palm-capture step of this registration, measured on this device)<br>' : '') + // v74: the registration timer's total, stated on the completion screen (only when a capture actually ran this session)
-          '<b>Demo wallet:</b> Created — this Biom ID is the wallet account, balance BDT 0. Tap Enter your dashboard to use it now; from then on, your palm opens it (Palm Scan to Enter) and is asked again when money moves. Demo money inside the app, not real funds.';
+          (ScanTimers.e.hasRun() ? '<b>Palm capture time:</b> ' + ScanTimers.e.elapsedText() + '<br>' : '') + // v74: the registration timer's total, stated on the completion screen (only when a capture actually ran this session)
+          '<b>Demo wallet:</b> Created — balance BDT 0 · Demo money only, not real funds.';
         enroll = { details: null, palm: null, types: { palm: true } };
         enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; // v85: self-check state is per-enrolment
         /* v69: a fresh enrolment is a thin bank by definition
@@ -8431,7 +8505,7 @@
       $('walletPay').classList.add('hidden');
       $('walletScanCard').classList.add('hidden');
       walletScanCtx = null;
-      if (me) { renderWalletHome(me); updateInboxBadge(); return; }
+      if (me) { renderWalletHome(me); updateCommBadge(); return; }
       renderWalletProfiles(people);
       /* v96: the picker's blocked routing reads the sync
          engine's blocked set, which loads asynchronously — on
@@ -8445,7 +8519,7 @@
           if (!walletSessionId && !$('walletLocked').classList.contains('hidden')) renderWalletProfiles(walletPeopleCache);
         });
       } catch (e) {}
-      updateInboxBadge();
+      updateCommBadge();
     });
   }
   /* v96 PALM SCAN TO ENTER (the Chairman's order, 2026-11-29):
@@ -8714,7 +8788,17 @@
     $('wScanDiag').innerHTML = '';
     $('wScanStatus').textContent = 'Starting the camera...';
     $('wScanRun').disabled = true;
-    $('walletScanCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    /* v101 (Chairman's screenshot, 2026-11-30 05:20): the card
+       used to scroll its TOP into view, which left the camera
+       block extending under the fixed bottom nav — the surface
+       the user aims their palm at was partly covered. The scroll
+       now centres the CAMERA BLOCK itself in the viewport (the
+       same choice the Strengthen surface already made), and
+       .camwrap carries a scroll-margin-bottom, so the block
+       always rests fully above the nav bar. */
+    var wCamwrap = $('walletScanCard').querySelector('.camwrap');
+    if (wCamwrap && wCamwrap.scrollIntoView) wCamwrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    else $('walletScanCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     syncCamToggle('walletAct');
     syncFlashToggle('walletAct');
     /* v79: every flow on this shared card authorises as the
@@ -9988,8 +10072,6 @@
           if (snBtn) snBtn.addEventListener('click', function () { openTopup(me.id); });
         } else { snEl.innerHTML = ''; }
       }
-      if ($('acNotifSwitch')) $('acNotifSwitch').checked = notifEnabled();
-      if ($('acNotifVal')) $('acNotifVal').textContent = notifEnabled() ? 'On' : 'Off';
       var lim = me.limits || {};
       $('acLimitsVal').textContent = lim.daily ? fmtBDT(lim.daily) + ' / day' : 'No daily limit set';
       $('acLimitsBody').innerHTML =
@@ -11552,7 +11634,19 @@
   window.addEventListener('online', function () { PendingDeletes.flush(); Sync.onOnline(); renderSyncStatus(); }); // v100: pending purges retry on reconnect, ahead of the outbox
   window.addEventListener('offline', function () { renderSyncStatus(); });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { PendingDeletes.flush(); Sync.onVisible(); renderSyncStatus(); } // v100: and on return to the app
+    if (!document.hidden) {
+      PendingDeletes.flush(); Sync.onVisible(); renderSyncStatus();
+      /* v101 (entry-speed warm coverage): returning to the app
+         on a scan surface re-kicks the pipeline warm-up — the
+         singleton start is idempotent, so a warm pipeline costs
+         nothing and a cooled one (browser reclaimed the WASM
+         while backgrounded) starts recovering before the user
+         taps Scan, not after. */
+      try {
+        var activePage = document.querySelector('section.page.active');
+        if (activePage && (activePage.id === 'page-wallet' || activePage.id === 'page-terminal' || activePage.id === 'page-enroll' || activePage.id === 'page-topup')) Pipeline.enterScanView();
+      } catch (e) {}
+    } // v100: and on return to the app
   });
   /* v81: research-mode controls — the consent overlay's two
      answers and the standing Settings / More toggles all land
@@ -11814,7 +11908,7 @@
          topbar bell; Settings live inside Profile. The owner and
          merchant sets are unchanged. */
       var show = owner
-        ? (p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'inbox' && p !== 'settings' && p !== 'scanner' && p !== 'balance')
+        ? (p !== 'activity' && p !== 'account' && p !== 'community' && p !== 'settings' && p !== 'scanner' && p !== 'balance')
         : RoleMode.isMerchant()
           ? (p === 'scanner' || p === 'balance')
           : (p === 'wallet' || p === 'activity' || p === 'community' || p === 'account');
@@ -11881,7 +11975,7 @@
        rule must not inherit a stale session marker from a
        logout or account deletion that bypassed renderWallet. */
     if (!role) document.body.classList.remove('session-open');
-    updateInboxBadge();
+    updateCommBadge();
   }
   function applyRoleBoot() {
     applyRoleChrome();
@@ -11909,77 +12003,21 @@
     go('terminal');
   });
 
-  /* ---------------- v67 Inbox page --------------------------------
-     Renders the open wallet profile's events, grouped by day,
-     newest first. Opening the page marks everything read —
-     the unread dots are painted for this view first, then the
-     stored flags clear and the tab badge follows. */
-  function inboxDayLabel(ts) {
-    var startOf = function (x) { var c = new Date(x); c.setHours(0, 0, 0, 0); return c.getTime(); };
-    var day = startOf(ts), now = new Date();
-    if (day === startOf(now)) return 'Today';
-    var y = new Date(now); y.setDate(y.getDate() - 1);
-    if (day === startOf(y)) return 'Yesterday';
-    return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-  }
-  function inboxRowHtml(e) {
-    var down = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13m0 0 5-5m-5 5-5-5"/></svg>';
-    var up = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7m0 0 5 5m-5-5-5 5"/></svg>';
-    var card = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16M4 8.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 12.5h16"/></svg>';
-    var icon = e.kind === 'send' ? '<span class="acticon out">' + up + '</span>'
-      : e.kind === 'pay' ? '<span class="acticon out">' + card + '</span>'
-      : '<span class="acticon in">' + down + '</span>';
-    var amt = '';
-    if (typeof e.amount === 'number') {
-      amt = e.kind === 'add' || e.kind === 'receive' ? '<div class="amt in num">+ ' + fmtBDT(e.amount) + '</div>'
-        : e.kind === 'send' ? '<div class="amt out num">− ' + fmtBDT(e.amount) + '</div>'
-        : '<div class="amt num">' + fmtBDT(e.amount) + '</div>';
-    }
-    var meta = esc(new Date(e.ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })) +
-      (e.detail ? ' · ' + esc(e.detail) : '') +
-      (typeof e.balanceAfter === 'number' ? ' · Balance ' + fmtBDT(e.balanceAfter) : '');
-    return '<div class="actrow inboxrow' + (e.read ? '' : ' unread') + '">' + icon +
-      '<div class="ar-main"><div class="ar-title">' + esc(e.title) + '</div><div class="ar-meta">' + meta + '</div></div>' +
-      amt + (e.read ? '' : '<span class="unreaddot" aria-label="Unread"></span>') + '</div>';
-  }
-  function renderInbox() {
-    return loadWalletPeople().then(function (people) {
-      var entry = resolveWalletEntry(people);
-      if (entry) walletSessionId = entry.id;
-      var me = walletSessionPerson();
-      $('inboxLocked').classList.toggle('hidden', !!me);
-      $('inboxOpen').classList.toggle('hidden', !me);
-      if (!me) return;
-      return Inbox.list(me.id).then(function (events) {
-        if (!events.length) {
-          $('inboxList').innerHTML = '';
-          $('inboxEmpty').classList.remove('hidden');
-        } else {
-          $('inboxEmpty').classList.add('hidden');
-          var html = '', lastDay = null;
-          events.forEach(function (e) {
-            var day = inboxDayLabel(e.ts);
-            if (day !== lastDay) { html += '<div class="inboxday">' + esc(day) + '</div>'; lastDay = day; }
-            html += inboxRowHtml(e);
-          });
-          $('inboxList').innerHTML = html;
-        }
-        return Inbox.markAllRead(me.id).then(function () { updateInboxBadge(); });
-      });
-    });
-  }
-  function updateInboxBadge() {
-    var badge = $('inboxBadge');
-    if (!badge) return;
-    /* v96: the Profile Notifications switch governs the badge —
-       off hides it; the events themselves are still recorded
-       and still listed on the Notifications page. */
-    if (!walletSessionId || !notifEnabled()) { badge.classList.add('hidden'); return; }
-    Inbox.unreadCount(walletSessionId).then(function (n) {
-      badge.textContent = n > 9 ? '9+' : String(n);
-      badge.classList.toggle('hidden', !n);
-    });
-  }
+  /* ---------------- v101: the Inbox PAGE is removed ---------------
+     (Chairman's order, 2026-11-30 05:28: "Notification page shorao,
+     lagbe na, jehetu activity page ache.") renderInbox, its row
+     builders and the bell badge are gone, and with them every route
+     to a notifications surface. The internal Inbox event log
+     (createInbox above) stays: the money flows still write it and
+     Delete-All still clears it — it is bookkeeping, not a surface.
+     Counterpart check, kind by kind: 'add' = Activity "Money added"
+     (source, amount, reference, balance after — all shown);
+     'pay' = the Biom Pay transaction rows in Activity (store,
+     status, amount, reference); 'bkash' = the same rows, whose
+     status already carries "bKash Sandbox (TEST MODE)", and whose
+     detail now also carries the TrxID (folded in below, in
+     activityEntries); 'receive'/'send' = the statement rows in
+     Activity. Nothing the page showed is lost. */
 
   /* ---------------- v96 Payment History (the design's page 7) ----------------
      Search + All / Received / Sent / Pending over the wallet's
@@ -12001,7 +12039,12 @@
     });
     return DB.all('transactions').then(function (txs) {
       var pays = txs.filter(function (t) { return t.personId === me.id; }).map(function (t) {
-        return { kind: 'pay', ts: t.ts, amount: t.amount, ref: t.id, title: 'Biom Pay — ' + t.store, detail: String(t.status || ''), balanceAfter: null, pending: /pending/i.test(String(t.status || '')), status: String(t.status || '') };
+        /* v101: the bKash sandbox TrxID rides the Activity detail —
+           it was the one line the removed Notifications page showed
+           that Activity did not (Chairman's order, 2026-11-30
+           05:28: fold it in, never drop information silently). */
+        var detail = String(t.status || '') + (t.trxID ? ' · bKash Sandbox TrxID ' + t.trxID : '');
+        return { kind: 'pay', ts: t.ts, amount: t.amount, ref: t.id, title: 'Biom Pay — ' + t.store, detail: detail, balanceAfter: null, pending: /pending/i.test(String(t.status || '')), status: String(t.status || '') };
       });
       return entries.concat(pays).sort(function (a, b) { return b.ts - a.ts; });
     });
@@ -12093,8 +12136,73 @@
     return data;
   }
   function commSave() {
-    try { localStorage.setItem('biomCommunityV1', JSON.stringify(commThreadsCache)); }
-    catch (e) { /* quota (voice notes are heavy): the thread stays in memory for this session */ }
+    try { localStorage.setItem('biomCommunityV1', JSON.stringify(commThreadsCache)); return true; }
+    catch (e) { /* quota (voice notes are heavy): the thread stays in memory for this session */ return false; }
+  }
+  /* v101 (Chairman's chat orders, 2026-11-30 05:32/05:35):
+     messages carry their sender's Biom ID + name from now on, so
+     "mine" is judged against the wallet that is OPEN — on a
+     shared device, another wallet's messages are genuinely
+     someone else's: left-hand glass bubbles with their name, and
+     they count as unread for this wallet until seen. Legacy
+     messages (written before sender IDs existed) keep their old
+     from:'me'/'support' meaning. */
+  function commIsMine(m, me) {
+    if (!m) return false;
+    if (m.fromId) return !!me && m.fromId === me.id;
+    return m.from === 'me';
+  }
+  function commSenderLabel(m) {
+    if (m.from === 'support') return 'BIOM Support';
+    if (m.fromName) return m.fromName;
+    return commTab === 'support' ? 'BIOM Support' : 'Member';
+  }
+  /* Unread bookkeeping: a per-wallet, per-tab last-seen timestamp
+     in localStorage, so the counts are exact and survive
+     restarts. Own messages never count; the Support tab counts
+     like the Community tab; the nav badge shows the combined
+     total and each tab shows its own. */
+  function commReadMap() {
+    try { return JSON.parse(localStorage.getItem('biomCommReadV1') || '{}') || {}; } catch (e) { return {}; }
+  }
+  function commUnreadCounts(personId) {
+    var counts = { general: 0, support: 0 };
+    if (!personId) return counts;
+    var data = commLoad();
+    var read = commReadMap()[personId] || {};
+    ['general', 'support'].forEach(function (tab) {
+      var since = read[tab] || 0;
+      (data[tab] || []).forEach(function (m) {
+        if (m.ts > since && !commIsMine(m, { id: personId })) counts[tab]++;
+      });
+    });
+    return counts;
+  }
+  function commMarkRead(tab) {
+    var me = walletSessionPerson();
+    if (!me) return;
+    var map = commReadMap();
+    if (!map[me.id]) map[me.id] = {};
+    var now = Date.now();
+    if (tab) { map[me.id][tab] = now; } else { map[me.id].general = now; map[me.id].support = now; }
+    try { localStorage.setItem('biomCommReadV1', JSON.stringify(map)); } catch (e) {}
+  }
+  function updateCommBadge() {
+    var navBadge = $('commBadge');
+    var me = walletSessionPerson();
+    if (!me) {
+      if (navBadge) navBadge.classList.add('hidden');
+      if ($('commBadgeGeneral')) $('commBadgeGeneral').classList.add('hidden');
+      if ($('commBadgeSupport')) $('commBadgeSupport').classList.add('hidden');
+      return;
+    }
+    var counts = commUnreadCounts(me.id);
+    var total = counts.general + counts.support;
+    if (navBadge) { navBadge.textContent = String(total); navBadge.classList.toggle('hidden', !total); }
+    var bg = $('commBadgeGeneral');
+    if (bg) { bg.textContent = String(counts.general); bg.classList.toggle('hidden', !counts.general); }
+    var bs = $('commBadgeSupport');
+    if (bs) { bs.textContent = String(counts.support); bs.classList.toggle('hidden', !counts.support); }
   }
   function renderCommunity() {
     return loadWalletPeople().then(function (people) {
@@ -12103,23 +12211,38 @@
       var me = walletSessionPerson();
       $('communityLocked').classList.toggle('hidden', !!me);
       $('communityOpen').classList.toggle('hidden', !me);
-      if (!me) return;
+      if (!me) { updateCommBadge(); return; }
       commLoad();
       commSave();
+      /* Opening Community clears the nav badge (Chairman's
+         order, 2026-11-30 05:35): both tabs are marked seen for
+         this wallet; anything that arrives afterwards counts
+         again from zero. */
+      commMarkRead();
       commRenderThread();
+      updateCommBadge();
     });
   }
   function commRenderThread() {
     if ($('commTabGeneral')) $('commTabGeneral').classList.toggle('on', commTab === 'general');
     if ($('commTabSupport')) $('commTabSupport').classList.toggle('on', commTab === 'support');
+    var me = walletSessionPerson();
     var msgs = commLoad()[commTab] || [];
     if ($('chatEmpty')) $('chatEmpty').classList.toggle('hidden', msgs.length !== 0);
+    /* v101: Messenger alignment, strictly — the open wallet's own
+       messages right (brand-filled), everyone else's left (glass)
+       with the sender's name — for text, voice and image alike. */
     $('chatThread').innerHTML = msgs.length ? msgs.map(function (m) {
-      var mine = m.from === 'me';
-      var body = m.kind === 'voice'
-        ? '<button class="voicenote" data-voice-src="' + esc(m.audio || '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5Z"/></svg><span>Voice note' + (m.dur ? ' · ' + Math.round(m.dur / 1000) + 's' : '') + '</span></button>'
-        : '<span>' + esc(m.text || '') + '</span>';
-      return '<div class="chatmsg ' + (mine ? 'mine' : 'theirs') + '">' + body + '<div class="chatmeta">' + (mine ? 'You' : (commTab === 'support' ? 'BIOM Support' : 'General')) + ' · ' + esc(fmtTime(m.ts)) + '</div></div>';
+      var mine = commIsMine(m, me);
+      var body;
+      if (m.kind === 'voice') {
+        body = '<button class="voicenote" data-voice-src="' + esc(m.audio || '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5Z"/></svg><span>Voice note' + (m.dur ? ' · ' + Math.round(m.dur / 1000) + 's' : '') + '</span></button>';
+      } else if (m.kind === 'image') {
+        body = '<img class="chatimg" data-chat-img src="' + esc(m.img || '') + '" alt="Shared image">' + (m.text ? '<span class="chatcaption">' + esc(m.text) + '</span>' : '');
+      } else {
+        body = '<span>' + esc(m.text || '') + '</span>';
+      }
+      return '<div class="chatmsg ' + (mine ? 'mine' : 'theirs') + '">' + body + '<div class="chatmeta">' + (mine ? 'You' : esc(commSenderLabel(m))) + ' · ' + esc(fmtTime(m.ts)) + '</div></div>';
     }).join('') : '';
     document.querySelectorAll('[data-voice-src]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -12129,23 +12252,171 @@
         audio.play().catch(function () { toast('This voice note could not be played on this device.'); });
       });
     });
+    document.querySelectorAll('[data-chat-img]').forEach(function (img) {
+      img.addEventListener('click', function () {
+        var view = $('chatImgView'), big = $('chatImgViewImg');
+        if (!view || !big) return;
+        big.src = img.getAttribute('src') || '';
+        view.classList.remove('hidden');
+      });
+    });
     var thread = $('chatThread');
+    /* Typing state first (its row changes the thread's height), then
+       pin to the newest message — and pin AGAIN once layout settles
+       and any image bubble has loaded: an <img> expands the thread
+       after the first pin, which otherwise leaves the view stranded
+       mid-list with the top bubble clipped (found on the v101 rig). */
+    commRefreshTyping();
     thread.scrollTop = thread.scrollHeight;
+    if (window.requestAnimationFrame) requestAnimationFrame(function () { thread.scrollTop = thread.scrollHeight; });
+    thread.querySelectorAll('img.chatimg').forEach(function (im) {
+      if (!im.complete) im.addEventListener('load', function () { thread.scrollTop = thread.scrollHeight; }, { once: true });
+    });
   }
   function commSendText() {
+    var me = walletSessionPerson();
+    if (!me) return;
     var text = $('chatInput').value.trim();
+    /* v101: an attached image rides the same Send — the typed
+       text, if any, becomes its caption. */
+    if (pendingChatImage) {
+      var imgMsg = { from: 'me', fromId: me.id, fromName: me.name, kind: 'image', img: pendingChatImage, text: text, ts: Date.now() };
+      commLoad()[commTab].push(imgMsg);
+      if (!commSave()) {
+        /* Honest limit, stated plainly (Chairman's order,
+           2026-11-30 05:32): an image that cannot be stored is
+           NOT sent and NOT silently dropped — the user is told. */
+        commLoad()[commTab].pop();
+        toast('This image could not be saved on this device — its storage is full. The image was not sent.');
+        return;
+      }
+      pendingChatImage = null;
+      commClearImagePreview();
+      $('chatInput').value = '';
+      commClearTyping();
+      commRenderThread();
+      updateCommBadge();
+      return;
+    }
     if (!text) return;
-    commLoad()[commTab].push({ from: 'me', kind: 'text', text: text, ts: Date.now() });
+    commLoad()[commTab].push({ from: 'me', fromId: me.id, fromName: me.name, kind: 'text', text: text, ts: Date.now() });
     commSave();
     $('chatInput').value = '';
+    commClearTyping();
     commRenderThread();
+    updateCommBadge();
   }
+  /* ---------------- v101 image messages -------------------------
+     The picker file is downscaled on a canvas (longest side at
+     most 1024 px, aspect kept) and JPEG-compressed before it is
+     stored, so the on-device thread stays lean; nothing is
+     uploaded anywhere — chat has no server (the page says so). */
+  var pendingChatImage = null;
+  function commClearImagePreview() {
+    var bar = $('chatImgPreview');
+    if (bar) bar.classList.add('hidden');
+    var img = $('chatImgPreviewImg');
+    if (img) img.removeAttribute('src');
+    var file = $('chatImgFile');
+    if (file) file.value = '';
+  }
+  function commPickImage(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || '')) { toast('That file is not an image.'); return; }
+    var url = URL.createObjectURL(file);
+    var probe = new Image();
+    probe.onload = function () {
+      try {
+        var scale = Math.min(1, 1024 / Math.max(probe.naturalWidth, probe.naturalHeight));
+        var w = Math.max(1, Math.round(probe.naturalWidth * scale));
+        var h = Math.max(1, Math.round(probe.naturalHeight * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(probe, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        pendingChatImage = canvas.toDataURL('image/jpeg', 0.82);
+        var prev = $('chatImgPreviewImg');
+        if (prev) prev.src = pendingChatImage;
+        var bar = $('chatImgPreview');
+        if (bar) bar.classList.remove('hidden');
+      } catch (e) { URL.revokeObjectURL(url); toast('That image could not be prepared on this device.'); }
+    };
+    probe.onerror = function () { URL.revokeObjectURL(url); toast('That image could not be read on this device.'); };
+    probe.src = url;
+  }
+  if ($('chatImgBtn')) $('chatImgBtn').addEventListener('click', function () { var f = $('chatImgFile'); if (f) f.click(); });
+  if ($('chatImgFile')) $('chatImgFile').addEventListener('change', function () { commPickImage(this.files && this.files[0]); });
+  if ($('chatImgRemove')) $('chatImgRemove').addEventListener('click', function () { pendingChatImage = null; commClearImagePreview(); });
+  if ($('chatImgViewClose')) $('chatImgViewClose').addEventListener('click', function () { $('chatImgView').classList.add('hidden'); });
+  if ($('chatImgView')) $('chatImgView').addEventListener('click', function (ev) { if (ev.target === this) this.classList.add('hidden'); });
+  /* ---------------- v101 typing indicator -----------------------
+     REAL machinery, honestly scoped: chat has no server, so the
+     only live channel that exists today is this device itself —
+     a typing record in localStorage, written by real input
+     events and read across open tabs of the app via 'storage'
+     events (the same-device multi-wallet case: two tabs, two
+     wallets, one shared thread store). The indicator shows only
+     while such a record from ANOTHER wallet on the CURRENT tab
+     is fresh (< 3 s). No record, no indicator — nothing is
+     faked, and no cross-device typing can exist until a chat
+     channel does. */
+  var commTypingLastWrite = 0;
+  function commWriteTyping() {
+    var me = walletSessionPerson();
+    if (!me) return;
+    var now = Date.now();
+    if (now - commTypingLastWrite < 1500) return;
+    commTypingLastWrite = now;
+    try { localStorage.setItem('biomTypingV1', JSON.stringify({ personId: me.id, name: me.name, tab: commTab, ts: now })); } catch (e) {}
+  }
+  function commClearTyping() {
+    commTypingLastWrite = 0;
+    try {
+      var rec = JSON.parse(localStorage.getItem('biomTypingV1') || 'null');
+      var me = walletSessionPerson();
+      if (rec && me && rec.personId === me.id) localStorage.removeItem('biomTypingV1');
+    } catch (e) {}
+  }
+  function commRefreshTyping() {
+    var row = $('typingRow'), label = $('typingText');
+    if (!row || !label) return;
+    var show = null;
+    try {
+      var rec = JSON.parse(localStorage.getItem('biomTypingV1') || 'null');
+      var me = walletSessionPerson();
+      if (rec && me && rec.personId !== me.id && rec.tab === commTab && (Date.now() - rec.ts) < 3000) show = rec;
+    } catch (e) { show = null; }
+    if (show) { label.textContent = (show.name || 'Someone') + ' is typing'; row.classList.remove('hidden'); }
+    else row.classList.add('hidden');
+  }
+  if ($('chatInput')) {
+    $('chatInput').addEventListener('input', commWriteTyping);
+    $('chatInput').addEventListener('blur', commClearTyping);
+  }
+  setInterval(function () {
+    var page = $('page-community');
+    if (page && page.classList.contains('active')) commRefreshTyping();
+  }, 1000);
+  /* Another tab of this app changed the shared thread (a send
+     from a second wallet on this device): reload the cache,
+     re-render if Community is on screen, and refresh the unread
+     counts — arrivals while this tab looks elsewhere are exactly
+     what the badges count. */
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === 'biomCommunityV1') {
+      commThreadsCache = null;
+      var page = $('page-community');
+      if (page && page.classList.contains('active') && !$('communityOpen').classList.contains('hidden')) commRenderThread();
+      updateCommBadge();
+    }
+    if (ev.key === 'biomTypingV1') commRefreshTyping();
+  });
   function openCommunity(tab) {
     if (tab) commTab = tab;
     go('community');
   }
-  if ($('commTabGeneral')) $('commTabGeneral').addEventListener('click', function () { commTab = 'general'; stopVoiceNote(true); commRenderThread(); });
-  if ($('commTabSupport')) $('commTabSupport').addEventListener('click', function () { commTab = 'support'; stopVoiceNote(true); commRenderThread(); });
+  if ($('commTabGeneral')) $('commTabGeneral').addEventListener('click', function () { commTab = 'general'; stopVoiceNote(true); commMarkRead('general'); commRenderThread(); updateCommBadge(); });
+  if ($('commTabSupport')) $('commTabSupport').addEventListener('click', function () { commTab = 'support'; stopVoiceNote(true); commMarkRead('support'); commRenderThread(); updateCommBadge(); });
   if ($('chatSend')) $('chatSend').addEventListener('click', commSendText);
   if ($('chatInput')) $('chatInput').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); commSendText(); } });
   if ($('commBack')) $('commBack').addEventListener('click', function () { go('wallet'); });
@@ -12195,9 +12466,11 @@
       var blob = new Blob(voiceRec.chunks, { type: rec.mimeType || 'audio/webm' });
       var reader = new FileReader();
       reader.onload = function () {
-        commLoad()[commTab].push({ from: 'me', kind: 'voice', audio: String(reader.result || ''), dur: Date.now() - startedAt, ts: Date.now() });
+        var meV = walletSessionPerson();
+        commLoad()[commTab].push({ from: 'me', fromId: meV ? meV.id : '', fromName: meV ? meV.name : '', kind: 'voice', audio: String(reader.result || ''), dur: Date.now() - startedAt, ts: Date.now() });
         commSave();
         commRenderThread();
+        updateCommBadge();
       };
       reader.onerror = function () { toast('The voice note could not be kept on this device.'); };
       reader.readAsDataURL(blob);
@@ -12215,8 +12488,9 @@
      for the app's main labels and headings (data-i18n),
      remembered on this device; detailed explanations stay in
      English in this build, which Profile says plainly.
-     Notifications: the bell badge honours the switch; events
-     are recorded regardless. */
+     (v101: the Notifications page, bell and switch are removed —
+     Chairman's order, 2026-11-30 05:28; wallet events live in
+     Activity.) */
   var I18N_BN = {
     navHome: 'হোম', navActivity: 'কার্যকলাপ', navCommunity: 'কমিউনিটি', navProfile: 'প্রোফাইল',
     walletTitle: 'আমার বায়োম ওয়ালেট', qaAdd: 'টাকা যোগ', qaPay: 'বায়োম পে', qaStrengthen: 'পাম শক্ত করুন',
@@ -12250,16 +12524,11 @@
     document.documentElement.removeAttribute('data-theme');
     try { localStorage.setItem('biomTheme', 'light'); } catch (e) {}
   }
-  function notifEnabled() {
-    try { return localStorage.getItem('biomNotif') !== 'off'; } catch (e) { return true; }
-  }
+  /* v101: notifEnabled() and the Profile Notifications switch wiring
+     are removed with the Notifications page (Chairman's order,
+     2026-11-30 05:28) — the switch governed only the bell badge. */
   if ($('langEn')) $('langEn').addEventListener('click', function () { applyLang('en'); });
   if ($('langBn')) $('langBn').addEventListener('click', function () { applyLang('bn'); });
-  if ($('acNotifSwitch')) $('acNotifSwitch').addEventListener('change', function () {
-    try { localStorage.setItem('biomNotif', this.checked ? 'on' : 'off'); } catch (e) {}
-    if ($('acNotifVal')) $('acNotifVal').textContent = this.checked ? 'On' : 'Off';
-    updateInboxBadge();
-  });
 
   /* ---------------- v67 Settings page ------------------------------
      The prototype's Settings tab. Every action routes to an
@@ -12557,7 +12826,33 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
   syncCamToggle('terminal');
   ['enrollPalm', 'terminal'].forEach(function (g) { syncFlashToggle(g); });
   fillStoreSelects();
-  DB.open().then(function () { return Vault.init(); }).then(function () { return migrateDbStores(); }).then(function () { return Vault.convertBanks(); }).then(function () { renderDashboard(); fillTerminalPeople(); renderWallet(); })
+  DB.open().then(function () { return Vault.init(); }).then(function () { return migrateDbStores(); }).then(function () { return Vault.convertBanks(); }).then(function () {
+    /* v101 (Chairman's report, 2026-11-30 05:24 — the picker
+       painted two BLANK cards on first load and only populated
+       after a refresh): this step used to fire renderWallet()
+       WITHOUT returning its promise, so the chain raced ahead to
+       dropBootSplash() while DB.all('people') was still in
+       flight and the picker showed only its static skeleton —
+       two empty glass cards. On a warm reload the read landed
+       in time, which is why a refresh "fixed" it. The wallet
+       render is now awaited like every other boot step (it is
+       local IndexedDB work — the splash already waits for the
+       vault and migration steps of the same kind), each render
+       is failure-isolated so one throw can no longer skip the
+       others, and a failed wallet read retries once, then
+       retires the skeleton to the honest empty state instead
+       of leaving blank cards up. */
+    try { renderDashboard(); } catch (e) {}
+    try { fillTerminalPeople(); } catch (e) {}
+    return renderWallet().catch(function () {
+      return renderWallet().catch(function () {
+        var skel = $('walletProfilesSkeleton');
+        if (skel) skel.classList.add('hidden');
+        var wp = $('walletProfiles');
+        if (wp && !wp.innerHTML) wp.innerHTML = '<p class="sub" style="margin:0">Your wallets could not be loaded just now. Close and reopen the app to try again.</p>';
+      });
+    });
+  })
     .then(function () {
       // v56 Scan Sync boot: load the persisted outbox, paint the
       // settings card, and attempt a background flush. When sync
