@@ -43,9 +43,9 @@ const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
 /* ---------------- version + shape ------------------------------ */
 (function () {
-  check('VERSION app, shell and chain agree at v95 data / v106 shell (v106 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
+  check('VERSION app, shell and chain agree at v95 data / v107 shell (v107 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
     (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-    swSrc.indexOf('tsg-biom-shell-v106') !== -1 &&
+    swSrc.indexOf('tsg-biom-shell-v107') !== -1 &&
     B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
   const person = { id: 'TSG-BIO-9', name: 'Rig', palmProfile: { v: 4, format: 'packed96', codes: ['QUJD'] } };

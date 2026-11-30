@@ -104,9 +104,9 @@ function protectedJson(p) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v106 shell (v106 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v107 shell (v107 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v106'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v107'") !== -1 &&
   html.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');

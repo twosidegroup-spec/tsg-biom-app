@@ -95,10 +95,10 @@ function check(name, cond, extra) {
 {
   const swBuild = (swSrc.match(/const BUILD = '(v[0-9]+)';/) || [])[1] || null;
   const appBuild = (appSrc.match(/var BUILD_STAMP = '(v[0-9]+)';/) || [])[1] || null;
-  check('STAMP this release is v106 in sw.js, app.js and build.txt (the three move together)',
-    swBuild === 'v106' && appBuild === 'v106' && buildTxt.trim() === 'v106',
+  check('STAMP this release is v107 in sw.js, app.js and build.txt (the three move together)',
+    swBuild === 'v107' && appBuild === 'v107' && buildTxt.trim() === 'v107',
     'sw=' + swBuild + ' app=' + appBuild + ' txt=' + buildTxt.trim());
-  check('STAMP the cache name carries v106', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v106';") !== -1);
+  check('STAMP the cache name carries v106', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v107';") !== -1);
   check('STAMP APP_DATA_VERSION stays v95 (migrations key on it)',
     appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1);
 }

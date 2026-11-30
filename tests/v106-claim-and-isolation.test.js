@@ -290,9 +290,9 @@ async function engineCases() {
 
 function stampPins() {
   console.log('--- stamps (v103 law) ---');
-  check("app.js BUILD_STAMP is 'v106'", appSrc.indexOf("var BUILD_STAMP = 'v106';") !== -1);
-  check("sw.js BUILD is 'v106' and CACHE is 'tsg-biom-shell-v106'", swSrc.indexOf("const BUILD = 'v106';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v106';") !== -1);
-  check("build.txt serves 'v106'", buildTxt === 'v106');
+  check("app.js BUILD_STAMP is 'v106'", appSrc.indexOf("var BUILD_STAMP = 'v107';") !== -1);
+  check("sw.js BUILD is 'v106' and CACHE is 'tsg-biom-shell-v107'", swSrc.indexOf("const BUILD = 'v107';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v107';") !== -1);
+  check("build.txt serves 'v106'", buildTxt === 'v107');
   check("APP_DATA_VERSION stays 'v95'", appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 || appSrc.indexOf('APP_DATA_VERSION = "v95"') !== -1);
   check('the wiring provides the deviceKind dep', appSrc.indexOf('deviceKind: function () { return biomDeviceKind(); }') !== -1);
 }

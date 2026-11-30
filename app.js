@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v106';
+  var BUILD_STAMP = 'v107';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -3457,12 +3457,14 @@
       if (anySealed) { Vault.unavailable = true; return false; }
       var rawNew = B.vaultGenerateRaw();
       return B.vaultKeyId(rawNew).then(function (kid) {
-        /* The fresh-vault import is extractable (the setup
-           window's custody choice); a platform that refuses an
-           extractable HKDF import falls back to the hardened
-           form — the recovery sheet is produced from the held
-           raw bytes either way. */
-        return B.vaultImportKey(rawNew, true).catch(function () { return B.vaultImportKey(rawNew, false); }).then(function (key) {
+        /* v107: the fresh-vault import is NON-extractable —
+           WebCrypto forbids extractable HKDF base keys outright
+           ("KDF keys must set extractable=false"), so the
+           pre-v107 try-extractable-first attempt always threw
+           and only its fallback ever worked. Nothing exports
+           the vault key object: the recovery sheet is produced
+           from the held raw bytes (vaultRawHeld) either way. */
+        return B.vaultImportKey(rawNew, false).then(function (key) {
           var fresh = { kid: kid, cryptoKey: key, raw: rawNew, wrapped: null, pendingAck: true, createdTs: Date.now() };
           return vaultStoreWrite(fresh).then(function () {
             vaultApplyRecord(fresh, key);
@@ -3471,6 +3473,26 @@
         });
       }).catch(function () { Vault.unavailable = true; return false; });
     }).catch(function () { Vault.unavailable = true; return false; });
+  }
+  /* v107: a key is trusted only after it proves it can do the
+     one job the vault exists for — deriving a bank key.
+     Presence is not proof: pre-v107 init declared Vault.ready
+     on `!!Vault.key`, so a stored CryptoKey object of the wrong
+     algorithm or usages (written by another build, another
+     browser engine, a partial setup) read as "ready" while
+     every derivation rejected — every profile emit then died
+     at the seal gate, silently, on every boot, while the scan
+     records (which never seal) flowed on. That is the exact
+     field signature of the profile that stayed a server
+     tombstone through v100–v106 (TSG-BIO-2841, proven in the
+     real-browser variant rig: a record carrying an AES-GCM
+     key object reproduces it byte-for-byte in behaviour).
+     The probe is ONE HKDF derivation against a fixed probe
+     ID: it touches no bank, caches nothing, and answers the
+     only question that matters — can this key derive? */
+  function vaultKeyUsable(key) {
+    if (!key) return Promise.resolve(false);
+    return B.vaultDeriveBankKey(key, 'vault-probe').then(function () { return true; }, function () { return false; });
   }
   Vault.init = function () {
     if (!B.bankEncAvailable()) { Vault.unavailable = true; return Promise.resolve(false); }
@@ -3499,13 +3521,42 @@
            working-but-wrong keys from it, which is worse than
            no key (banks would seal under a key no recovery
            sheet holds). Wrong length routes to the F2 repair. */
-        if (rawBytes && rawBytes.length === 32 && !rec.cryptoKey) {
+        if (rawBytes && rawBytes.length !== 32) return vaultRepairOrFail();
+        if (rawBytes && rawBytes.length === 32) {
+          /* v107: the raw material is the key of record — when
+             it exists, ALWAYS re-import from it; a stored key
+             object never vetoes it. Pre-v107 this re-import ran
+             only when the record carried NO key object, so a
+             present-but-unusable object (wrong algorithm or
+             usages) silently overrode the working raw material
+             sitting in the same record, and the vault declared
+             ready on a key that could not derive (rig variant
+             V5 — the seal-dead field signature). The imported
+             key is probe-validated like every other key this
+             init accepts. */
           return B.vaultImportKey(rawBytes, false).then(function (key) {
-            vaultApplyRecord({ kid: rec.kid, wrapped: rec.wrapped, pendingAck: rec.pendingAck, createdTs: rec.createdTs, raw: rec.pendingAck ? rawBytes : null }, key);
-            return true;
+            return vaultKeyUsable(key).then(function (ok) {
+              if (!ok) return vaultRepairOrFail();
+              vaultApplyRecord({ kid: rec.kid, wrapped: rec.wrapped, pendingAck: rec.pendingAck, createdTs: rec.createdTs, raw: rec.pendingAck ? rawBytes : null }, key);
+              return true;
+            });
           }).catch(function () { return vaultRepairOrFail(); });
         }
-        if (rawBytes && rawBytes.length !== 32) return vaultRepairOrFail();
+        if (rec.cryptoKey) {
+          /* No raw material (the completed-setup form): the
+             stored key object is all there is. v107
+             probe-validates it before the vault may call
+             itself ready — pre-v107 its mere presence was
+             enough, which is rig variant V4, the other
+             seal-dead shape. An unusable object routes to the
+             same bounded F2 repair as a missing key: a fresh
+             vault when nothing is sealed under the lost key,
+             fail-closed (recovery sheet) when something is. */
+          return vaultKeyUsable(rec.cryptoKey).then(function (ok) {
+            if (ok) { vaultApplyRecord(rec, null); return true; }
+            return vaultRepairOrFail();
+          });
+        }
         vaultApplyRecord(rec, null);
         if (Vault.ready) return true;
         /* A record with no usable key and no raw material:
@@ -3514,9 +3565,21 @@
         return vaultRepairOrFail();
       }
       // First v61 run on this device: generate the vault key.
+      /* v107: the mint imports NON-extractable. Pre-v107 it
+         imported extractable=true, which WebCrypto forbids for
+         HKDF base keys ("KDF keys must set extractable=false" —
+         the import rejects with a SyntaxError on every
+         spec-compliant browser), so the catch below marked the
+         vault unavailable and a device with NO vault record
+         could never create one: the seal was dead from birth
+         while scans flowed (rig variant V6, error captured
+         verbatim). Nothing ever exports the vault key object —
+         the recovery sheet is produced from the held raw bytes
+         (vaultRawHeld, kept by vaultApplyRecord) — so the
+         hardened import loses nothing. */
       var rawNew = B.vaultGenerateRaw();
       return B.vaultKeyId(rawNew).then(function (kid) {
-        return B.vaultImportKey(rawNew, true).then(function (key) {
+        return B.vaultImportKey(rawNew, false).then(function (key) {
           var fresh = { kid: kid, cryptoKey: key, raw: rawNew, wrapped: null, pendingAck: true, createdTs: Date.now() };
           return vaultStoreWrite(fresh).then(function () {
             vaultApplyRecord(fresh, key);
@@ -3592,8 +3655,42 @@
     }, function () { Vault._ensureReadyP = null; return false; });
     return Vault._ensureReadyP;
   };
+  /* v107: the use-time counterpart of init's probe. A seal
+     that rejects under a vault calling itself ready means the
+     key cannot actually derive — the class the probe exists
+     to catch at boot, applied here too for a key that degraded
+     after init or slipped a shape the probe has not met. The
+     key is distrusted (ready cleared, derive cache dropped)
+     and init runs ONE more time — it now re-imports from raw
+     material whenever raw exists and probe-validates whatever
+     it accepts, so the re-init is a real second opinion, not a
+     repeat. Bounded to one revalidation per session, separate
+     from ensureReady's own one-shot. Fail-closed throughout:
+     when the vault cannot come back, the seal resolves null —
+     never a plaintext core. */
+  Vault.revalidate = function () {
+    if (Vault._revalidateP) return Vault._revalidateP;
+    if (Vault._revalidateTried) return Promise.resolve(false);
+    Vault._revalidateTried = true;
+    Vault._revalidateP = Vault.init().then(function () {
+      Vault._revalidateP = null;
+      return Vault.ready;
+    }, function () { Vault._revalidateP = null; return false; });
+    return Vault._revalidateP;
+  };
   Vault.encryptProfileCore = function (core) {
-    if (Vault.ready) return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid);
+    if (Vault.ready) {
+      return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid).catch(function () {
+        /* v107: distrust the key and revalidate once, then
+           retry the seal a single time on the revived vault. */
+        Vault.ready = false; Vault.key = null; Vault._deriveCache = {};
+        var reval = (typeof Vault.revalidate === 'function') ? Vault.revalidate() : Promise.resolve(false);
+        return reval.then(function (ok) {
+          if (!ok || !Vault.ready) return null;
+          return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid).catch(function () { return null; });
+        });
+      });
+    }
     /* The typeof guard keeps this function's fail-closed
        contract (resolve null when the vault cannot seal)
        true even when it is exercised without its sibling —
