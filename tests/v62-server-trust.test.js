@@ -43,9 +43,9 @@ const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
 /* ---------------- version + shape ------------------------------ */
 (function () {
-  check('VERSION app, shell and chain agree at v95 data / v105 shell (v105 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
+  check('VERSION app, shell and chain agree at v95 data / v106 shell (v106 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
     (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-    swSrc.indexOf('tsg-biom-shell-v105') !== -1 &&
+    swSrc.indexOf('tsg-biom-shell-v106') !== -1 &&
     B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
   const person = { id: 'TSG-BIO-9', name: 'Rig', palmProfile: { v: 4, format: 'packed96', codes: ['QUJD'] } };
@@ -318,10 +318,22 @@ async function engineTests() {
     queuedN === 1 && !!tombPost && tombPost.body.deleted === true && tombPost.body.baseVersion === 1 && !('edccCodes' in tombPost.body),
     JSON.stringify(tombPost && tombPost.body));
   await m.engine.pull();
-  check('TOMBSTONE the pull applies a newer remote tombstone (the second-device half of the round trip)',
-    deepEq(m.rig.tombstoned, ['TSG-BIO-REMOTE']) && m.store.versions['TSG-BIO-REMOTE'] === 3);
+  /* v106 RE-PIN (Chairman's Item 3 order, 2026-11-30 — per-device
+     freshness): this check previously pinned B7 — the pull
+     APPLIED a newer remote tombstone by deleting the local copy
+     (the second-device half of the round trip). That coupling is
+     deliberately removed: one device's delete must never wipe
+     another device's local wallet. The pull now only LEARNS the
+     tombstone (its version is adopted; the knowledge persists
+     and stamps this device's own future claims) and applies
+     NOTHING locally. The one surviving local removal — this
+     device's OWN outstanding purge completing its wipe — is
+     pinned in tests/v106-claim-and-isolation.test.js. */
+  check('TOMBSTONE v106 the pull LEARNS a newer remote tombstone (version adopted) but never applies it locally',
+    m.rig.tombstoned.length === 0 && m.store.versions['TSG-BIO-REMOTE'] === 3,
+    JSON.stringify(m.rig.tombstoned));
   await m.engine.pull();
-  check('TOMBSTONE the same tombstone is not applied twice', m.rig.tombstoned.length === 1);
+  check('TOMBSTONE v106 a second pull still applies nothing locally', m.rig.tombstoned.length === 0);
 
   /* no v62 deps: the v56 behaviour, byte for byte */
   const legacyCalls = [];

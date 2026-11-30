@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v105';
+  var BUILD_STAMP = 'v106';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1129,6 +1129,17 @@
     }
 
     function prefs() { return deps.getPrefs(); }
+    /* v106 (Item 3): the device's self-reported class from the
+       optional deviceKind dep (the wiring classifies the
+       browser's own user-agent + touch/pointer/screen hints).
+       A closed enum; anything else is no stamp at all. */
+    function deviceKindOf() {
+      if (typeof deps.deviceKind !== 'function') return null;
+      try {
+        var k = deps.deviceKind();
+        return (k === 'phone' || k === 'tablet' || k === 'desktop') ? k : null;
+      } catch (e) { return null; }
+    }
     function hasCred(p) { return !!(p.deviceKey || (p.deviceId && p.deviceSecret)); }
     function configured() { var p = prefs(); return !!(p.endpoint && hasCred(p)); }
     function active() { var p = prefs(); return !!(p.on && p.endpoint && hasCred(p)); }
@@ -1192,6 +1203,13 @@
     function fillRecord(core, ts) {
       var p = prefs();
       var rec = { id: deps.uuid(), ts: ts, deviceLabel: p.label || '', modelId: deps.modelId, appVersion: deps.appVersion };
+      /* v106 (Item 3): the device class rides every sync record
+         beside the label — the label is a free-text name from
+         issuance day and cannot state the physical device (the
+         Chairman's LAPTOP browser carries the label 'Chairman
+         phone'); the kind is the browser's self-report. */
+      var dk = deviceKindOf();
+      if (dk) rec.deviceKind = dk;
       Object.keys(core).forEach(function (k) { rec[k] = core[k]; });
       return rec;
     }
@@ -1371,6 +1389,11 @@
          bundle (the server shape drops the field as well —
          defence in depth on both sides). */
       delete rec.deviceLabel;
+      /* v106: the device class never rides a research bundle
+         either — the bundle carries its own coarser deviceClass
+         (platform + form factor), which is all the research
+         dataset is consented for. */
+      delete rec.deviceKind;
       ensureLoaded().then(function () {
         var held = queue.filter(function (it) { return it.type === 'research'; });
         while (held.length >= RESEARCH_QUEUE_MAX) {
@@ -1461,10 +1484,15 @@
       if (bootstrapping) return bootstrapping;
       var base = String(p.endpoint || '').replace(/\/+$/, '');
       bootstrapping = Promise.resolve().then(function () {
+        /* v106 (Item 3): the device class rides issuance, so the
+           registry record itself states the physical class. */
+        var issueBody = { label: p.label || '' };
+        var dk = deviceKindOf();
+        if (dk) issueBody.deviceKind = dk;
         return deps.fetchFn(base + '/api/devices', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-device-key': p.deviceKey },
-          body: JSON.stringify({ label: p.label || '' })
+          body: JSON.stringify(issueBody)
         });
       }).then(function (res) {
         if (!res || res.status < 200 || res.status >= 300) return false;
@@ -1571,6 +1599,30 @@
         var deferredTombstones = [];
         while (queue.length) {
           var item = queue[0];
+          /* v106 (Item 1): ENROL-SCAN HOIST. The API's tombstone
+             claim binding (v106) requires the claimant device's
+             enrol scan record to have LANDED before a reenrol
+             profile claim is judged. finishEnrollment notes the
+             profile BEFORE its enrol scan, and with a seal dep
+             the profile's queue order against the scan is not
+             guaranteed — so when the head item is a profile and
+             a queued enrol scan for the same Biom ID sits behind
+             it, the scan goes first. The claim then carries its
+             evidence; if the scan's own POST fails, the profile
+             waits behind it in the same queue order as any
+             other head-of-line failure. */
+          if (item.type === 'profile' && item.record && item.record.biomId) {
+            var hoistIx = -1;
+            for (var qi = 1; qi < queue.length; qi++) {
+              var qit = queue[qi];
+              if (qit && qit.type === 'scan' && qit.record && qit.record.kind === 'enrol' && qit.record.biomId === item.record.biomId) { hoistIx = qi; break; }
+            }
+            if (hoistIx > 0) {
+              var hoisted = queue.splice(hoistIx, 1)[0];
+              queue.unshift(hoisted);
+              continue;
+            }
+          }
           if (item.type === 'research' && deps.researchConsentOn && !deps.researchConsentOn()) {
             /* v81 (seat-fix): consent re-checked at SEND time.
                A withdrawal that landed while this bundle sat in
@@ -1588,6 +1640,10 @@
           if (isProfile && deps.loadVersions) {
             bodyObj = Object.assign({}, item.record, { baseVersion: knownVersion(item.record.biomId) });
             if (item.type === 'profile' && tombstonedIds[item.record.biomId]) bodyObj.reenrol = true;
+            /* v106 (Item 3): the device class rides the profile
+               write too, so the stored bank states which class
+               of device last wrote it. */
+            if (item.type === 'profile') { var pdk = deviceKindOf(); if (pdk) bodyObj.deviceKind = pdk; }
           }
           var auth = await authHeaders(item, bodyObj, true);
           var res = null;
@@ -1842,12 +1898,16 @@
     function onOnline() { return revive(); }
     function onVisible() { return revive(); }
 
-    /* B7 pull: read the counts-only summary and apply server
-       tombstones newer than the version this device knows —
-       the local copy of a wiped bank is removed here. Live-row
-       version drift is deliberately NOT adopted: if this device
-       later writes that bank, the CAS conflict path surfaces
-       the divergence instead of silently rebasing. Runs only
+    /* B7 pull: read the counts-only summary and LEARN server
+       tombstones newer than the version this device knows.
+       v106 (Item 3): learning is all the pull does with a
+       foreign tombstone — the pre-v106 local removal of the
+       wiped bank's local copy is gone (per-device freshness;
+       see the row loop). The one removal left is completing
+       this device's OWN outstanding purge. Live-row version
+       drift is deliberately NOT adopted: if this device later
+       writes that bank, the CAS conflict path surfaces the
+       divergence instead of silently rebasing. Runs only
        when the wiring provides applyTombstone. */
     function pull() {
       if (!active() || !deps.applyTombstone) return Promise.resolve(state());
@@ -1948,10 +2008,29 @@
             else if (row.blocked !== true && blockedIds[row.biomId]) { delete blockedIds[row.biomId]; blockedIdsChanged = true; }
           }
           if (row.deleted && row.version > knownVersion(row.biomId)) {
-            freshTombstones[row.biomId] = true; // v102: learned as news by this pull — B7's delete, never a heal candidate
+            freshTombstones[row.biomId] = true; // v102: learned as news by this pull — never a heal candidate
             tombstonedIds[row.biomId] = true;
             persistTombstones(); // v100 (Part 6a): learned tombstones persist at once
-            try { await deps.applyTombstone(row.biomId); } catch (e) {}
+            /* v106 (Item 3 — PER-DEVICE FRESHNESS): B7's local
+               delete is REMOVED. Pre-v106 this branch called
+               deps.applyTombstone and the wiring deleted this
+               device's local wallet because ANOTHER device had
+               tombstoned the ID — silent cross-device coupling:
+               one device's ordinary delete wiped every other
+               device's local copy. The Chairman's rule is that
+               every device is its own fresh system: the pull now
+               only LEARNS the tombstone (the knowledge still
+               stamps reenrol on this device's own future claims
+               and still guards the heal below); it never deletes,
+               resurrects or alters a local wallet. The ONE
+               exception is this device's OWN Reset/purge: while
+               a purge for the ID is outstanding on THIS device
+               (deps.purgePending), completing the local removal
+               is finishing the user's own wipe, so applyTombstone
+               still runs for that ID only. */
+            var ownPurge = false;
+            try { ownPurge = !!(deps.purgePending && deps.purgePending(row.biomId)); } catch (e) {}
+            if (ownPurge) { try { await deps.applyTombstone(row.biomId); } catch (e) {} }
             if (versions) { versions[row.biomId] = row.version; persistVersions(); }
           } else if (row.deleted) {
             tombstonedIds[row.biomId] = true;
@@ -2006,18 +2085,22 @@
          overridden by a heal, and the server would refuse a
          blocked bank's push anyway;
        - a tombstone NEWER than the version this device knows
-         is a fresh cross-device delete: the pull's own
-         applyTombstone (B7) owns it and removes the local row
-         above — reconciliation never resurrects it. The pull
-         flags those IDs (freshTombstones) as it learns them,
-         because it also ADOPTS the tombstone's version into
-         the versions map — after that adoption the fresh and
-         the long-adopted tombstone are indistinguishable by
-         version alone. Only a tombstone this pull did NOT
-         learn as news (already adopted on an earlier boot,
-         row.version <= knownVersion) can pair with a
-         surviving local bank, and that pairing is exactly
-         the dead-push state.
+         is a fresh cross-device delete: reconciliation never
+         resurrects it. The pull flags those IDs
+         (freshTombstones) as it learns them, because it also
+         ADOPTS the tombstone's version into the versions map —
+         after that adoption the fresh and the long-adopted
+         tombstone are indistinguishable by version alone.
+         Only a tombstone this pull did NOT learn as news
+         (already adopted on an earlier boot, row.version <=
+         knownVersion) can pair with a surviving local bank,
+         and that pairing is exactly the dead-push state.
+       - v106 (Item 3): even an adopted tombstone is healed
+         only when THIS device's local enrolment postdates it
+         (enrolledAt > deletedTs) — see the row.deleted branch
+         below. A stale local copy of someone else's wiped
+         wallet is left exactly as it is: not deleted (the
+         pull never deletes), not resurrected (the wipe wins).
        Invisible by design (the fully-automatic sync order,
        2026-11-30 00:24): no UI, no status text, no new latch —
        the state() shape is unchanged. Without the optional
@@ -2044,7 +2127,25 @@
           var row = rowById ? rowById[id] : null;
           var needed = false;
           if (!row) needed = true; // missing server-side (a purged file, or a bank that never landed)
-          else if (row.deleted) needed = !(freshTombstones && freshTombstones[id]) && row.version <= knownVersion(id); // adopted tombstone only — a fresh one is B7's, above
+          else if (row.deleted) {
+            /* v106 (Item 3): the heal of an adopted tombstone is
+               now CLAIM-BOUND on this side too, mirroring the
+               API's v106 binding. This device may re-queue the
+               claim only when its LOCAL enrolment postdates the
+               tombstone (person.enrolledAt > row.deletedTs) —
+               i.e. this device itself banked a fresh enrolment
+               after the wipe, the Chairman's exact 2841 shape
+               (laptop enrolment 13:52, tombstone 25 Nov). A
+               local copy enrolled BEFORE another device's later
+               delete is never resurrected by a pull: the wipe
+               wins, and the local wallet simply stays local
+               (per-device freshness — it is not deleted either).
+               A person row with no enrolment stamp (none the
+               current app creates) keeps the v102 behaviour. */
+            var enrAt = typeof person.enrolledAt === 'number' ? person.enrolledAt : null;
+            var delTs = typeof row.deletedTs === 'number' ? row.deletedTs : 0;
+            needed = !(freshTombstones && freshTombstones[id]) && row.version <= knownVersion(id) && (enrAt === null || enrAt > delTs);
+          }
           else needed = !(versions && typeof versions[id] === 'number' && versions[id] > 0); // live row this device holds no live version for
           if (!needed) return;
           if (row && row.deleted) { tombstonedIds[id] = true; persistTombstones(); }
@@ -2542,8 +2643,14 @@
     signRequest: function (secret, deviceId, seq, method, path, body) {
       return biomSignRequest(secret, deviceId, seq, method, path, body);
     },
-    /* v62 (B7): the server says this bank was wiped on another
-       device — remove this device's copy and say so. */
+    /* v106 (Item 3): the sync engine stamps this device's class
+       on issuance, scan records and profile writes. */
+    deviceKind: function () { return biomDeviceKind(); },
+    /* v62 (B7) — v106 narrowing (Item 3): the engine now calls
+       this ONLY to complete this device's OWN outstanding
+       Reset/purge (its purgePending dep said so in the pull);
+       a foreign device's tombstone no longer removes anything
+       here. The removal itself is unchanged. */
     applyTombstone: function (biomId) {
       /* v101: never remove a local bank whose profile push is
          still in the outbox. A pull can land in the window
@@ -2589,6 +2696,28 @@
   function researchConsentState() {
     var v = syncPrefGet('biomResearchConsent');
     return v === '1' ? 'on' : v === '0' ? 'off' : 'unset';
+  }
+  /* v106 (Item 3): this device's class from the browser's own
+     signals — user-agent first, then touch/pointer/screen
+     hints for the UA-less cases. A closed enum ('phone' /
+     'tablet' / 'desktop'); it is the browser's self-report,
+     stamped on device issuance, scan records and profile
+     writes so a readout can state the physical class without
+     trusting the free-text device label. */
+  function biomDeviceKind() {
+    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    if (/iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) return 'tablet';
+    if (/Mobi|iPhone|Android/i.test(ua)) return 'phone';
+    var touch = 0, coarse = false, small = false;
+    try { touch = typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0; } catch (e) {}
+    try { coarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches; } catch (e) {}
+    try {
+      var w = typeof window !== 'undefined' && window.screen && typeof window.screen.width === 'number' ? window.screen.width : 9999;
+      var iw = typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 9999;
+      small = Math.min(w, iw) <= 820;
+    } catch (e) {}
+    if (coarse && touch > 0 && small) return 'tablet';
+    return 'desktop';
   }
   function researchDeviceClass() {
     /* v81 (seat-fix): platform + form factor ONLY — never the
@@ -3301,21 +3430,88 @@
     vaultRawHeld = rec.raw ? new Uint8Array(rec.raw) : null;
     Vault.ready = !!Vault.key;
   }
+  /* v106 (Item 1, F2): the bounded self-repair for a vault
+     record that exists but can never produce a key — its raw
+     material is gone or corrupt and no stored CryptoKey came
+     back with it. Pre-v106 that state was permanent: every
+     boot re-read the same broken record, Vault.ready stayed
+     false, every profile emit died at the seal gate, and the
+     scans (which never seal) flowed on — the Chairman's
+     TSG-BIO-2841 stayed a server tombstone through v100–v105
+     while its enrol and verify scans landed. Repair is safe
+     ONLY when nothing on this device is sealed under the lost
+     key: if every local bank is fully unsealed (or there are
+     no banks), a fresh vault loses nothing — the plaintext
+     banks seal under the new key on the next conversion /
+     emit. If ANY bank carries sealed templates, the vault
+     stays fail-closed exactly as before: minting a new key
+     would orphan that bank, and the recovery sheet is the
+     only way back. Runs at most once per Vault.init call. */
+  function vaultRepairOrFail() {
+    return DB._allRaw('people').then(function (rows) {
+      var anySealed = false;
+      (rows || []).forEach(function (row) {
+        if (anySealed || !row || typeof row !== 'object' || !row.palmProfile) return;
+        try { if (B.bankTemplateState(row).sealed > 0) anySealed = true; } catch (e) {}
+      });
+      if (anySealed) { Vault.unavailable = true; return false; }
+      var rawNew = B.vaultGenerateRaw();
+      return B.vaultKeyId(rawNew).then(function (kid) {
+        /* The fresh-vault import is extractable (the setup
+           window's custody choice); a platform that refuses an
+           extractable HKDF import falls back to the hardened
+           form — the recovery sheet is produced from the held
+           raw bytes either way. */
+        return B.vaultImportKey(rawNew, true).catch(function () { return B.vaultImportKey(rawNew, false); }).then(function (key) {
+          var fresh = { kid: kid, cryptoKey: key, raw: rawNew, wrapped: null, pendingAck: true, createdTs: Date.now() };
+          return vaultStoreWrite(fresh).then(function () {
+            vaultApplyRecord(fresh, key);
+            return true;
+          });
+        });
+      }).catch(function () { Vault.unavailable = true; return false; });
+    }).catch(function () { Vault.unavailable = true; return false; });
+  }
   Vault.init = function () {
     if (!B.bankEncAvailable()) { Vault.unavailable = true; return Promise.resolve(false); }
     return vaultStoreRead().then(function (rec) {
       if (rec && rec.kid) {
-        if (rec.rawB64 && !rec.cryptoKey) {
-          // localStorage form: re-import the held raw key.
-          var raw = B.bankEncB64ToBytes(rec.rawB64);
-          if (!raw) { Vault.unavailable = true; return false; }
-          return B.vaultImportKey(raw, false).then(function (key) {
-            vaultApplyRecord({ kid: rec.kid, wrapped: rec.wrapped, pendingAck: rec.pendingAck, createdTs: rec.createdTs, raw: rec.pendingAck ? raw : null }, key);
+        /* v106 (Item 1, F1): the raw re-import recovery now
+           covers BOTH stored shapes. Pre-v106 it checked only
+           rec.rawB64 — the localStorage form. The IndexedDB
+           form stores the same raw key as bytes in rec.raw
+           (the fresh-vault write and the recovery import both
+           put it there), so an IDB record whose cryptoKey came
+           back null or unusable skipped the recovery entirely
+           and applied with key = null: Vault.ready false on
+           every boot, deterministically, while the key material
+           sat in the record. The Chairman's field state proved
+           the shape: his bank was stored UNSEALED (his entry
+           verified locally with no vault) yet no profile POST
+           was ever attempted — the vault never came up. */
+        var rawBytes = null;
+        if (typeof rec.rawB64 === 'string' && rec.rawB64) rawBytes = B.bankEncB64ToBytes(rec.rawB64);
+        else if (rec.raw) { try { rawBytes = new Uint8Array(rec.raw); } catch (e) { rawBytes = null; } }
+        /* The vault key is 256-bit by construction
+           (B.vaultGenerateRaw(32)): raw material of any other
+           length is a corrupt record, never a key — WebCrypto
+           would happily import a 3-byte HKDF base and derive
+           working-but-wrong keys from it, which is worse than
+           no key (banks would seal under a key no recovery
+           sheet holds). Wrong length routes to the F2 repair. */
+        if (rawBytes && rawBytes.length === 32 && !rec.cryptoKey) {
+          return B.vaultImportKey(rawBytes, false).then(function (key) {
+            vaultApplyRecord({ kid: rec.kid, wrapped: rec.wrapped, pendingAck: rec.pendingAck, createdTs: rec.createdTs, raw: rec.pendingAck ? rawBytes : null }, key);
             return true;
-          }).catch(function () { Vault.unavailable = true; return false; });
+          }).catch(function () { return vaultRepairOrFail(); });
         }
+        if (rawBytes && rawBytes.length !== 32) return vaultRepairOrFail();
         vaultApplyRecord(rec, null);
-        return Vault.ready;
+        if (Vault.ready) return true;
+        /* A record with no usable key and no raw material:
+           the F2 repair decides (fresh vault when nothing is
+           sealed under the lost key; fail-closed otherwise). */
+        return vaultRepairOrFail();
       }
       // First v61 run on this device: generate the vault key.
       var rawNew = B.vaultGenerateRaw();
@@ -6308,10 +6504,19 @@
               return finish({ fail: MONEY_STRICT_FAIL_MSG, measured: measured, strictMoney: { applied: true, pass: false, block: 'margin' }, diag: { edcc: win.res.similarity, neural: typeof win.res.neuralScore === 'number' ? win.res.neuralScore : null, probeHand: winHand, profileHand: profileHand, handGate: false, strictBlock: 'margin' } });
             }
             measured += ' Money authorisation rule applied: the match was confirmed on ' + moneyGate.verifiedFrames('target') + ' distinct frames and beat every other enrolled palm by at least the money margin (EDCC ' + B.MONEY_MARGIN_EDCC + ' / PalmNet ' + B.MONEY_MARGIN_NEURAL + ') — authorised under the strict rule.';
-            return finish({ r: win.res, measured: measured, latencyMs: Date.now() - t0, strictMoney: { applied: true, pass: true } });
+            return finish({ r: win.res, measured: measured, latencyMs: Date.now() - t0, strictMoney: { applied: true, pass: true }, diag: { edcc: typeof win.res.similarity === 'number' ? win.res.similarity : null, neural: typeof win.res.neuralScore === 'number' ? win.res.neuralScore : null, probeHand: winHand, profileHand: profileHand, handGate: false } });
           }
           fieldRec(win.res.similarity, impMax, 'pass', 'verified', tracker.state().lightTag, extras);
-          return finish({ r: win.res, measured: measured, latencyMs: Date.now() - t0 });
+          /* v106 (Item 2): the SUCCESS exits carry the winning
+             scores as diag, exactly like every failure exit in
+             this function already did. Before v106 only failures
+             built diag, so every 'Verified' noteScan site (which
+             reads out.diag) stored edccScore/palmnetScore = null
+             — a Verified record could not prove what it was
+             judged by. The scores are the win's own: the EDCC
+             similarity and the PalmNet cosine of the accepting
+             result. */
+          return finish({ r: win.res, measured: measured, latencyMs: Date.now() - t0, diag: { edcc: typeof win.res.similarity === 'number' ? win.res.similarity : null, neural: typeof win.res.neuralScore === 'number' ? win.res.neuralScore : null, probeHand: winHand, profileHand: profileHand, handGate: false } });
         }
       });
     }
@@ -7414,7 +7619,15 @@
         // v56 Scan Sync: the new bank upserts and the enrol scan
         // record queues (no-ops when sync is off).
         Sync.noteProfile(person);
-        Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled' });
+        /* v106 (Item 2): the Enrolled record carries the
+           within-burst holdout scores the enrolment was judged
+           by (enrollHoldout, computed at capture) — before v106
+           it carried none and stored null scores like the
+           Verified records did. Unchecked holdout = nulls, the
+           honest unmeasured shape. */
+        Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled',
+          edccScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.edccScore === 'number' ? enrollHoldout.edccScore : null,
+          palmnetScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.neuralScore === 'number' ? enrollHoldout.neuralScore : null });
         /* v96: registration itself authenticated this palm (the
            enrolment burst and its banking checks), so the new
            wallet opens for its owner straight from the Done
@@ -11020,7 +11233,8 @@
             var nUpdated = Object.assign({}, person, { palmProfile: nProfile });
             return DB.put('people', nUpdated).then(function () {
               Sync.noteProfile(nUpdated);
-              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(nUpdated.palmProfile), result: 'Banked' });
+              /* v106 (Item 2): the Banked record carries the same-person guard's scores, like the refusal record beside it already did. */
+              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(nUpdated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
               $('topMsg').innerHTML = '<div class="success">Neural embeddings banked for ' + esc(person.name) + ': ' + nMerge.added + ' new embedding(s), ' + nMerge.total + ' in the bank. This palm now matches through EDCC and PalmNet. EDCC templates, Biom ID, wallet, balance, statement, linked accounts and points are untouched.' + esc(stampNote) + '</div>';
               Snd.chime();
               Snd.speak('Neural scan banked');
@@ -11057,7 +11271,8 @@
             var reUpdated = Object.assign({}, person, { palmProfile: reProfile });
             return DB.put('people', reUpdated).then(function () {
               Sync.noteProfile(reUpdated);
-              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(reUpdated.palmProfile), result: 'Banked' });
+              /* v106 (Item 2): the Banked record carries the same-person guard's scores, like the refusal record beside it already did. */
+              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(reUpdated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
               $('topMsg').innerHTML = '<div class="success">Palm re-banked for ' + esc(person.name) + ': ' + merged.codes.length + ' packed templates banked in the current format. The previous codes stay archived in this record. Biom ID, wallet, balance, statement, linked accounts and points are untouched.' + esc(neuralNote) + (captureHand ? ' This capture recorded the profile\'s hand: ' + captureHand + ' — the other hand will not match this profile.' : '') + '</div>';
               Snd.chime();
               Snd.speak('Palm re-banked');
@@ -11074,7 +11289,8 @@
               var stampOnlyUpdated = Object.assign({}, person, { palmProfile: stampOnlyProfile });
               return DB.put('people', stampOnlyUpdated).then(function () {
                 Sync.noteProfile(stampOnlyUpdated);
-                Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(stampOnlyUpdated.palmProfile), result: 'Banked' });
+                /* v106 (Item 2): the Banked record carries the same-person guard's scores, like the refusal record beside it already did. */
+              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(stampOnlyUpdated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
                 $('topMsg').innerHTML = '<div class="notice">No new templates were added: ' + merged.skipped + ' candidate template(s) were skipped as duplicates or poses already covered, and no banked template was redundant enough to replace. The stored templates are unchanged.' + esc(neuralNote) + esc(stampNote) + '</div>';
               });
             }
@@ -11087,7 +11303,8 @@
             var keepUpdated = Object.assign({}, person, { palmProfile: keepProfile });
             return DB.put('people', keepUpdated).then(function () {
               Sync.noteProfile(keepUpdated);
-              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(keepUpdated.palmProfile), result: 'Banked' });
+              /* v106 (Item 2): the Banked record carries the same-person guard's scores, like the refusal record beside it already did. */
+              Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(keepUpdated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
               $('topMsg').innerHTML = '<div class="success">Neural embeddings added for ' + esc(person.name) + ': ' + nMerge.added + ' new embedding(s), ' + nMerge.total + ' in the bank. The EDCC templates were already covered by this burst, so they are unchanged. Biom ID, wallet, balance, statement, linked accounts and points are untouched.' + esc(stampNote) + '</div>';
               Snd.chime();
               Snd.speak('Neural embeddings added');
@@ -11108,7 +11325,8 @@
           if (updated.bankHealth) delete updated.bankHealth;
           return DB.put('people', updated).then(function () {
             Sync.noteProfile(updated);
-            Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(updated.palmProfile), result: 'Banked' });
+            /* v106 (Item 2): guard scores on the Banked record (see the neural-mode site above). */
+            Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(updated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
             $('topMsg').innerHTML = '<div class="success">Templates added for ' + esc(person.name) + ': ' + merged.added + ' new template(s) appended' + (merged.replaced ? ', ' + merged.replaced + ' redundant template(s) replaced at the cap' : '') + (merged.skipped ? ', ' + merged.skipped + ' skipped (duplicate or already covered)' : '') + '. The profile now holds ' + merged.codes.length + ' templates. Biom ID, wallet, balance, statement, linked accounts and points are untouched.' + esc(neuralNote) + esc(stampNote) + '</div>';
             Snd.chime();
             Snd.speak('Templates added');
