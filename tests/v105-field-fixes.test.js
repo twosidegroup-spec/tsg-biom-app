@@ -95,28 +95,28 @@ function check(name, cond, extra) {
 {
   const swBuild = (swSrc.match(/const BUILD = '(v[0-9]+)';/) || [])[1] || null;
   const appBuild = (appSrc.match(/var BUILD_STAMP = '(v[0-9]+)';/) || [])[1] || null;
-  check('STAMP this release is v107 in sw.js, app.js and build.txt (the three move together)',
-    swBuild === 'v107' && appBuild === 'v107' && buildTxt.trim() === 'v107',
+  check('STAMP this release is v108 in sw.js, app.js and build.txt (the three move together)',
+    swBuild === 'v108' && appBuild === 'v108' && buildTxt.trim() === 'v108',
     'sw=' + swBuild + ' app=' + appBuild + ' txt=' + buildTxt.trim());
-  check('STAMP the cache name carries v106', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v107';") !== -1);
+  check('STAMP the cache name carries v108', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v108';") !== -1);
   check('STAMP APP_DATA_VERSION stays v95 (migrations key on it)',
     appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1);
 }
 
 /* ---------------- 2. Item 1: pending profile emits ---------------- */
-check('EMIT the pending-emit hold exists (memory-only, per biomId)',
+check('EMIT the pending-emit hold exists (memory-only, per biomId) (v108 named pin change: the emit mark threads through pend/push)',
   appSrc.indexOf('var pendingProfileEmits = {};') !== -1 &&
-  appSrc.indexOf('function pendProfileEmit(core, seq)') !== -1);
+  appSrc.indexOf('function pendProfileEmit(core, seq, mark)') !== -1);
 check('EMIT an unsealable emit pends instead of vanishing (null seal, null result, rejection and throw all route to pendProfileEmit)',
-  (appSrc.match(/pendProfileEmit\(core, seq\)/g) || []).length >= 4 &&
-  appSrc.indexOf('function attemptProfileEmit(core, seq, sealing, hasSealDep)') !== -1);
+  (appSrc.match(/pendProfileEmit\(core, seq, mark\)/g) || []).length >= 4 &&
+  appSrc.indexOf('function attemptProfileEmit(core, seq, sealing, hasSealDep, mark)') !== -1);
 check('EMIT pending emits retry at flush start AND flush end (the same-flush-window landing)',
   (appSrc.match(/retryPendingProfileEmits\(\)/g) || []).length >= 3 &&
   appSrc.indexOf('function retryPendingProfileEmits()') !== -1 &&
   (appSrc.match(/await retryPendingProfileEmits\(\);/g) || []).length >= 2);
 check('EMIT a landed emit clears its pending entry, and only a SEALED record is ever queued',
   appSrc.indexOf('delete pendingProfileEmits[sealedCore.biomId];') !== -1 &&
-  appSrc.indexOf('function pushProfileCore(sealedCore, seq)') !== -1 &&
+  appSrc.indexOf('function pushProfileCore(sealedCore, seq, mark)') !== -1 &&
   appSrc.indexOf('sealing = deps.encryptProfileCore(core)') !== -1);
 check('EMIT the flush loop stays awake while an emit is pending (flush-end re-arm and the catch both count pending emits)',
   (appSrc.match(/Object\.keys\(pendingProfileEmits\)/g) || []).length >= 3 &&

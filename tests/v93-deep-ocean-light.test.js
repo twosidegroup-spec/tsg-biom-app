@@ -76,9 +76,9 @@ check('OC scan surfaces stay solid (the camera wrap is a solid stage with no gla
   (function () { const i = cssSrc.indexOf('.camwrap{'); const rule = i === -1 ? '' : cssSrc.slice(i, i + 220);
     return rule.indexOf('background:#0b1a26') !== -1 && rule.indexOf('backdrop-filter') === -1 && rule.indexOf('gradient') === -1; })() &&
   cssSrc.indexOf('drop-shadow') === -1);
-check('OC version coherence: app, shell, stamps and chain agree at v95 data / v107 shell (v107 named pin change: the shell carries the release stamp)',
+check('OC version coherence: app, shell, stamps and chain agree at v95 data / v108 shell (v108 named pin change: the shell carries the release stamp)',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v107';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v108';") !== -1 &&
   htmlSrc.indexOf('content="v95"') !== -1 && htmlSrc.indexOf('App v95') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
   B.BIOM_DATA_VERSIONS.length === 59);

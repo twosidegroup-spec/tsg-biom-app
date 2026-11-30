@@ -43,9 +43,9 @@ const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
 /* ---------------- version + shape ------------------------------ */
 (function () {
-  check('VERSION app, shell and chain agree at v95 data / v107 shell (v107 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
+  check('VERSION app, shell and chain agree at v95 data / v108 shell (v108 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
     (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-    swSrc.indexOf('tsg-biom-shell-v107') !== -1 &&
+    swSrc.indexOf('tsg-biom-shell-v108') !== -1 &&
     B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
   const person = { id: 'TSG-BIO-9', name: 'Rig', palmProfile: { v: 4, format: 'packed96', codes: ['QUJD'] } };
@@ -251,7 +251,13 @@ async function engineTests() {
   check('OWNERSHIP settingsChanged also clears the ownership latch',
     m.engine.state().bankOwnedElsewhere === false);
 
-  /* desync: one automatic re-registration, then the item lands */
+  /* desync: one automatic re-registration, then the item lands.
+     v108 PIN CHANGE (named): the heal now asks /api/devices/me
+     FIRST (adoption under the same credential — pinned in the
+     v108 suite); this rig's /me answers 401 (the server no
+     longer knows the credential — true loss), so the flow
+     reaches the re-registration fallback the pin was written
+     for, one call later than before v108. */
   const desyncCalls = [];
   let desyncStage = 0;
   m = makeEngine({
@@ -259,6 +265,7 @@ async function engineTests() {
     fetchFn: function (url, opts) {
       desyncCalls.push(url.split('/api/')[1]);
       desyncStage++;
+      if (url.endsWith('/api/devices/me')) return Promise.resolve(jsonRes(401, { error: 'unauthorised' }));
       if (url.endsWith('/api/devices')) return Promise.resolve(jsonRes(201, { deviceId: 'dev-new', deviceKey: 'secret-new' }));
       if (desyncStage === 1) return Promise.resolve(jsonRes(401, { error: 'request sequence out of step', code: 'SEQ_DESYNC' }));
       return Promise.resolve(jsonRes(201, { ok: true }));
@@ -267,8 +274,8 @@ async function engineTests() {
   m.engine.noteScan({ kind: 'verify', result: 'Verified' });
   await tick();
   await m.engine.flush();
-  check('DESYNC a sequence desync triggers ONE re-registration and the item still lands',
-    deepEq(desyncCalls, ['scans', 'devices', 'scans']) && m.engine.state().queued === 0 && m.prefs.deviceId === 'dev-new',
+  check('DESYNC a sequence desync with a truly lost credential triggers ONE re-registration (after the adoption read) and the item still lands',
+    deepEq(desyncCalls, ['scans', 'devices/me', 'devices', 'scans']) && m.engine.state().queued === 0 && m.prefs.deviceId === 'dev-new',
     desyncCalls.join(','));
   check('DESYNC the fresh credential restarts the sequence at 1', m.rig.seq === 1);
 

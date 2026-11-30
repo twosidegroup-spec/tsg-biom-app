@@ -158,14 +158,19 @@ function jsonRes(status, body) {
       if (mode === 'lost') { server.executed++; server.profileGone = true; return Promise.reject(new Error('response lost after execution')); }
       return Promise.resolve({ status: 500, json: function () { return Promise.resolve({ error: 'server error' }); } });
     };
-    const factory = new Function('localStorage', 'syncPrefGet', 'SYNC_DEFAULT_ENDPOINT', 'SYNC_BOOTSTRAP_KEY', 'biomSignRequest', 'fetchWithTimeout',
+    /* v108: pendingDeletesFlush now runs inside the app's
+       cross-context write lock — the factory gains it as an
+       environment dep (a pass-through here; the lock itself is
+       the wiring's, proven in the v108 suite + rig). */
+    const factory = new Function('localStorage', 'syncPrefGet', 'SYNC_DEFAULT_ENDPOINT', 'SYNC_BOOTSTRAP_KEY', 'biomSignRequest', 'fetchWithTimeout', 'biomSyncWriteLock',
       pdSlice + '\nreturn PendingDeletes;');
     const PD = factory(
       localStorageStub,
       function (k) { return { biomSyncEndpoint: 'http://api.test', biomSyncDeviceId: 'dev-rig', biomSyncDeviceSecret: 'secret-rig', biomSyncSeq: '7' }[k] || null; },
       'http://api.test', 'bootstrap-rig',
       function () { return Promise.resolve('sig'); },
-      fetchStub
+      fetchStub,
+      function (fn) { return Promise.resolve().then(fn); }
     );
     const read = function () {
       const raw = localStorageStub.getItem('biomPendingDeletesV1');

@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v107';
+  var BUILD_STAMP = 'v108';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1210,6 +1210,21 @@
          phone'); the kind is the browser's self-report. */
       var dk = deviceKindOf();
       if (dk) rec.deviceKind = dk;
+      /* v108: the credential this record was CAPTURED under.
+         The server stamps writerDeviceId at delivery from the
+         authenticated signer, so a record noted under one
+         credential but delivered after a credential change
+         used to be silently re-attributed to the new one (the
+         Chairman's laptop, 2026-11-30 17:16-17:17: two scans
+         captured under his laptop credential were delivered
+         under a credential minted mid-session and the backend
+         showed a different identity with no explanation).
+         The capture identity is frozen here, at note time;
+         the server keeps it beside the delivery stamp, so the
+         two are never confused again. Absent when the device
+         holds no credential yet — pre-v108 records stay
+         byte-identical. */
+      if (p.deviceId) rec.capturedUnderDeviceId = p.deviceId;
       Object.keys(core).forEach(function (k) { rec[k] = core[k]; });
       return rec;
     }
@@ -1262,16 +1277,16 @@
        ladder until it seals and queues, or a newer note for
        the same Biom ID supersedes it. Fail-closed is
        unchanged: a plaintext bank is never queued or posted. */
-    var pendingProfileEmits = {}; // biomId -> { core, seq }
-    function pendProfileEmit(core, seq) {
+    var pendingProfileEmits = {}; // biomId -> { core, seq, mark }
+    function pendProfileEmit(core, seq, mark) {
       var id = core && core.biomId;
       if (!id) return;
       var held = pendingProfileEmits[id];
       if (held && held.seq > seq) return; // a newer emit already waits
-      pendingProfileEmits[id] = { core: core, seq: seq };
+      pendingProfileEmits[id] = { core: core, seq: seq, mark: mark || null };
       scheduleBackoff(); // a retry is owed even if nothing else happens
     }
-    function pushProfileCore(sealedCore, seq) {
+    function pushProfileCore(sealedCore, seq, mark) {
       if (!sealedCore) return;
       if ((profilePushedSeq[sealedCore.biomId] || 0) > seq) return; // a newer note already queued
       profilePushedSeq[sealedCore.biomId] = seq;
@@ -1280,19 +1295,30 @@
       // Only the newest bank per person matters: an older queued
       // upsert for the same Biom ID is replaced, never duplicated.
       queue = queue.filter(function (it) { return !(it.type === 'profile' && it.record.biomId === sealedCore.biomId); });
-      queue.push({ type: 'profile', record: sealedCore });
+      /* v108: the queued item remembers the credential it was
+         noted under (the flush copies it into the posted body
+         as capturedUnderDeviceId, the profile counterpart of
+         the scan stamp in fillRecord) and whether it is a
+         409-born revival re-emit (the flush's stuck-re-emit
+         guard reads that flag). Both ride the persisted
+         outbox, so they survive a reload like the record does. */
+      var item = { type: 'profile', record: sealedCore };
+      var np = prefs();
+      if (np.deviceId) item.notedUnder = np.deviceId;
+      if (mark && mark.reemit) item.reemit = true;
+      queue.push(item);
       persist();
       scheduleFlush();
     }
-    function attemptProfileEmit(core, seq, sealing, hasSealDep) {
+    function attemptProfileEmit(core, seq, sealing, hasSealDep, mark) {
       ensureLoaded().then(function () {
-        if (!hasSealDep) { pushProfileCore(core, seq); return; }
-        if (!sealing) { pendProfileEmit(core, seq); return; }
+        if (!hasSealDep) { pushProfileCore(core, seq, mark); return; }
+        if (!sealing) { pendProfileEmit(core, seq, mark); return; }
         return sealing.then(function (sealedCore) {
-          if (sealedCore) pushProfileCore(sealedCore, seq);
-          else pendProfileEmit(core, seq);
-        }, function () { pendProfileEmit(core, seq); });
-      }).catch(function () { pendProfileEmit(core, seq); });
+          if (sealedCore) pushProfileCore(sealedCore, seq, mark);
+          else pendProfileEmit(core, seq, mark);
+        }, function () { pendProfileEmit(core, seq, mark); });
+      }).catch(function () { pendProfileEmit(core, seq, mark); });
     }
     /* Retry every pending emit's seal. Runs at flush start
        (so a scan's flush carries a waiting profile with it)
@@ -1314,13 +1340,13 @@
           try { sealing = deps.encryptProfileCore(held.core); } catch (e) { sealing = null; }
           if (!sealing) return null;
           return sealing.then(function (sealedCore) {
-            if (sealedCore) { pushProfileCore(sealedCore, held.seq); landed++; }
+            if (sealedCore) { pushProfileCore(sealedCore, held.seq, held.mark); landed++; }
           }, function () {});
         });
       });
       return chain.then(function () { return landed; });
     }
-    function noteProfile(person) {
+    function noteProfile(person, mark) {
       if (!active()) return false;
       var core = deps.B.syncProfileRecord(person, deps.now());
       if (!core) return false;
@@ -1349,7 +1375,7 @@
       if (hasSealDep) {
         try { sealing = deps.encryptProfileCore(core); } catch (e) { sealing = null; }
       }
-      attemptProfileEmit(core, mySeq, sealing, hasSealDep);
+      attemptProfileEmit(core, mySeq, sealing, hasSealDep, mark);
       return true;
     }
 
@@ -1478,7 +1504,7 @@
        true when a credential is now held. The wiring's
        saveCredential writes the prefs, so prefs() changes under
        us — callers re-read them. */
-    function bootstrap() {
+    function bootstrap(reason) {
       var p = prefs();
       if (!deps.saveCredential || !p.deviceKey || !p.endpoint) return Promise.resolve(false);
       if (bootstrapping) return bootstrapping;
@@ -1489,6 +1515,16 @@
         var issueBody = { label: p.label || '' };
         var dk = deviceKindOf();
         if (dk) issueBody.deviceKind = dk;
+        /* v108: issuance provenance. A credential minted to
+           REPLACE a lost one says why and which credential it
+           supersedes, so the backend never shows an unexplained
+           identity split again (2026-11-30 17:16-17:17: two
+           credentials appeared in one laptop session and the
+           registry carried no reason for either). The server
+           validates both fields against a closed shape and
+           stores them only when valid. */
+        if (reason) issueBody.reason = reason;
+        if (p.deviceId) issueBody.supersedesDeviceId = p.deviceId;
         return deps.fetchFn(base + '/api/devices', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-device-key': p.deviceKey },
@@ -1508,6 +1544,60 @@
       }).catch(function () { return false; })
         .then(function (ok) { bootstrapping = null; return ok; });
       return bootstrapping;
+    }
+    /* v108: desync recovery that does NOT re-register first.
+       The pre-v108 recovery for a sequence desync was a fresh
+       credential, full stop — and a desync is usually not a
+       lost credential at all: the server consumes the sequence
+       when a request ARRIVES while this device commits it when
+       the RESPONSE returns, so a slow write (the API's
+       GitHub-backed storage held the Chairman's profile POST
+       for ~22 s on 2026-11-30) leaves the local counter behind
+       the server's, and any second context of the app signing
+       in that window desyncs. The credential itself is fine.
+       healDesync asks the server, with the CURRENT credential,
+       what sequence it holds (GET /api/devices/me — a read,
+       no sequence consumed) and adopts it. Only a credential
+       the server does not know at all (401) falls back to
+       re-registration, and that issuance records its reason
+       and the credential it supersedes. A revoked credential
+       is never adopted and never reissued past: revocation
+       semantics are unchanged. A network failure heals
+       nothing — the latch and the backoff ladder retry later;
+       a credential is never minted on a guess.
+       Resolves { healed, adopted?, reissued?, deviceId? }. */
+    function healDesync() {
+      var p = prefs();
+      if (!credentialed(p) || !deps.fetchFn || !p.endpoint) return Promise.resolve({ healed: false });
+      var base = String(p.endpoint || '').replace(/\/+$/, '');
+      return deps.fetchFn(base + '/api/devices/me', {
+        method: 'GET',
+        headers: { 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret }
+      }).then(function (res) {
+        return readJsonSafe(res).then(function (j) { return { res: res, j: j }; });
+      }).then(function (r) {
+        if (r.res && r.res.status === 200 && r.j && r.j.ok === true && r.j.revoked !== true &&
+            typeof r.j.lastSeq === 'number' && isFinite(r.j.lastSeq)) {
+          if (deps.setSeq) deps.setSeq(r.j.lastSeq);
+          seqDesync = false;
+          return { healed: true, adopted: true, deviceId: p.deviceId };
+        }
+        if (r.res && r.res.status === 403 && r.j && r.j.revoked === true) {
+          return { healed: false, revoked: true };
+        }
+        if (r.res && r.res.status === 401) {
+          /* The server does not know this credential — true
+             loss. Reissue is the only path, and it carries its
+             provenance (reason 'seq-desync' + supersedes). */
+          if (deps.saveCredential && p.deviceKey) {
+            return bootstrap('seq-desync').then(function (ok) {
+              return ok ? { healed: true, reissued: true, deviceId: prefs().deviceId } : { healed: false };
+            });
+          }
+          return { healed: false };
+        }
+        return { healed: false };
+      }).catch(function () { return { healed: false }; });
     }
     /* Build the auth headers for one request. In credentialed
        mode with a signer dep, the request is signed with the
@@ -1561,6 +1651,20 @@
       if (ix !== -1) queue.splice(ix, 1);
     }
     function flush() {
+      /* v108: every sequence-allocating run serialises through
+         the wiring's cross-context write lock when one is
+         provided (Web Locks in the app). Two live contexts of
+         this app on one browser — the long-open tab beside the
+         fresh one, or the two generations around a self-update
+         reload — share ONE localStorage sequence counter, and
+         an interleaved pair of signed requests is exactly what
+         desyncs it (2026-11-30 17:16-17:17). The lock makes the
+         read-sign-send-commit cycle atomic across contexts.
+         Rigs without the dep keep the pre-v108 behaviour. */
+      if (deps.withWriteLock) return deps.withWriteLock(function () { return runFlush(); });
+      return runFlush();
+    }
+    function runFlush() {
       if (flushing || keyRejected || revoked || bankOwnedElsewhere || seqDesync || !active()) return Promise.resolve(state());
       flushing = true;
       return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
@@ -1573,7 +1677,7 @@
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
-          await bootstrap();
+          await bootstrap('no-credential');
           p = prefs();
         }
         if (!credentialed(p) && deps.registrationOnlyKey) {
@@ -1644,6 +1748,10 @@
                write too, so the stored bank states which class
                of device last wrote it. */
             if (item.type === 'profile') { var pdk = deviceKindOf(); if (pdk) bodyObj.deviceKind = pdk; }
+            /* v108: the capture identity rides the profile
+               write the same way it rides a scan record — the
+               server stores it beside its delivery stamp. */
+            if (item.type === 'profile' && item.notedUnder) bodyObj.capturedUnderDeviceId = item.notedUnder;
           }
           var auth = await authHeaders(item, bodyObj, true);
           var res = null;
@@ -1726,12 +1834,18 @@
               var reemitFallback = function () {
                 profilePushedSeq[reemitId] = ++profileNoteSeq;
                 queue = queue.filter(function (it) { return !(it.type === 'profile' && it.record.biomId === reemitId); });
-                queue.push({ type: 'profile', record: droppedRecord });
+                /* v108: flagged as a revival re-emit and stamped
+                   with the credential it is noted under, like
+                   every pushProfileCore item. */
+                var reItem = { type: 'profile', record: droppedRecord, reemit: true };
+                var rp = prefs();
+                if (rp.deviceId) reItem.notedUnder = rp.deviceId;
+                queue.push(reItem);
                 persist();
                 scheduleFlush();
               };
               deps.loadPerson(reemitId).then(function (person) {
-                if (person) noteProfile(person); else reemitFallback();
+                if (person) noteProfile(person, { reemit: true }); else reemitFallback();
               }).catch(reemitFallback);
             }
             continue;
@@ -1811,15 +1925,44 @@
                in one evening). The blocked-403 branch above
                already committed; this branch now matches. */
             commitSeq(auth.seq);
+            /* v108: a 409-born revival re-emit (item.reemit)
+               refused on OWNERSHIP grounds is MOOT, not a latch.
+               The refusal proves the bank is LIVE under another
+               credential — the revival the re-emit existed for
+               has already happened (on 2026-11-30 the Chairman's
+               own laptop credential landed the profile at
+               17:16:58, and the re-emit queued behind it was
+               refused at 17:17:39 and again at 17:19:39, each
+               refusal latching the flush and burning a signed
+               attempt per revive, forever). A live bank's
+               ownership is absolute, so this item can never
+               land: it is dropped and the flush CONTINUES.
+               First-time profile writes keep the latch exactly
+               as v99/v100 made it — only the re-emit's purpose
+               is spent. The local bank itself is untouched; if
+               the server bank is ever deleted, the reconcile
+               path re-emits through the normal route. */
+            if (item.type === 'profile' && item.reemit && isOwnershipRefusal(errBody)) {
+              dropItem(item);
+              lastError = '';
+              await persist();
+              continue;
+            }
             if (isOwnershipRefusal(errBody)) { bankOwnedElsewhere = true; lastError = 'bank belongs to another device'; }
             else { revoked = true; lastError = 'device revoked'; }
             break;
           }
           if (res && res.status === 401) {
-            if (errBody && errBody.code === 'SEQ_DESYNC' && !reissued && deps.saveCredential && prefs().deviceKey) {
+            /* v108: a desync heals by ADOPTING the server's
+               sequence under the SAME credential first
+               (healDesync) — re-registration is only the
+               fallback for a credential the server no longer
+               knows, and it records its provenance. The
+               once-per-run bound is unchanged. */
+            if (errBody && errBody.code === 'SEQ_DESYNC' && !reissued) {
               reissued = true;
-              var ok = await bootstrap();
-              if (ok) continue; // retry the same item under the fresh credential
+              var heal = await healDesync();
+              if (heal && heal.healed) continue; // retry the same item — same credential, adopted sequence (or a recorded reissue)
             }
             if (errBody && errBody.code === 'SEQ_DESYNC') { seqDesync = true; lastError = 'signing sequence out of step'; }
             else { keyRejected = true; lastError = 'key rejected'; }
@@ -1854,7 +1997,7 @@
            event. The latch guard mirrors flush()'s own entry. */
         if (flushAgain) {
           flushAgain = false;
-          if (queue && queue.length && !keyRejected && !revoked && !bankOwnedElsewhere && !seqDesync && active()) return flush();
+          if (queue && queue.length && !keyRejected && !revoked && !bankOwnedElsewhere && !seqDesync && active()) return runFlush();
         }
         return state();
       }).catch(function () {
@@ -1915,7 +2058,7 @@
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
-          await bootstrap();
+          await bootstrap('no-credential');
           p = prefs();
         }
         if (!credentialed(p) && deps.registrationOnlyKey) {
@@ -2205,7 +2348,7 @@
       if (!p.endpoint) return Promise.resolve({ ok: false, message: 'No server endpoint is set yet.' });
       var base = String(p.endpoint || '').replace(/\/+$/, '');
       var start = Promise.resolve(false);
-      if (!credentialed(p) && p.deviceKey && deps.saveCredential) start = bootstrap();
+      if (!credentialed(p) && p.deviceKey && deps.saveCredential) start = bootstrap('no-credential');
       return start.then(async function () {
         p = prefs();
         if (!credentialed(p)) {
@@ -2356,6 +2499,7 @@
       testConnection: testConnection,
       scheduleFlush: scheduleFlush, state: state, statusText: statusText,
       indicator: indicator, onOnline: onOnline, onVisible: onVisible, revive: revive,
+      healDesync: healDesync,
       settingsChanged: settingsChanged, reset: reset, ensureLoaded: ensureLoaded,
       isBlocked: isBlocked,
       blockedInfo: blockedInfo,
@@ -2564,6 +2708,35 @@
   }
   var SYNC_DEFAULT_ENDPOINT = 'https://tsg-biom-api.vercel.app';
   var SYNC_BOOTSTRAP_KEY = '7d969f9a4e4a3a232477d952cbfe3c2a4271d41d83071aec';
+  /* v108: the cross-context write lock. Every sequence-
+     allocating path in this app — the sync flush (via the
+     engine's withWriteLock dep), the payments rail, the
+     pending-purge sender — runs inside this one Web Lock
+     ('biom-sync-write'), so two live contexts of the app on
+     one browser (two tabs, or the two page generations around
+     a self-update reload) can never interleave signed requests
+     on the sequence counters they share through localStorage.
+     Web Locks are not re-entrant, so a depth counter lets a
+     nested call from the SAME context (a payments desync
+     retry re-entering the flush) run inline — that context
+     already owns the serialisation. Where the Web Locks API
+     is unavailable the work runs unlocked, exactly as before
+     v108. */
+  var syncWriteLockDepth = 0;
+  function biomSyncWriteLock(fn) {
+    if (syncWriteLockDepth > 0) return Promise.resolve().then(fn);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+        return navigator.locks.request('biom-sync-write', function () {
+          syncWriteLockDepth++;
+          return Promise.resolve().then(fn).then(
+            function (v) { syncWriteLockDepth--; return v; },
+            function (e) { syncWriteLockDepth--; throw e; });
+        });
+      }
+    } catch (e) {}
+    return Promise.resolve().then(fn);
+  }
   var Sync = createBiomSync({
     B: B,
     modelId: B.PALMNET_MODEL_ID,
@@ -2571,6 +2744,10 @@
     /* v74: the sync engine stamps each scan record with the
        real duration its on-screen timer measured. */
     scanDurationMs: function (kind) { return scanDurationForKind(kind); },
+    /* v108: the cross-context write lock (see biomSyncWriteLock
+       above) serialises every flush run against the payments
+       rail, the purge sender and any second live context. */
+    withWriteLock: biomSyncWriteLock,
     registrationOnlyKey: true,
     /* v78: the sync engine latches its blocked state only for
        THIS device's own profile — the signed-in wallet person.
@@ -2885,6 +3062,16 @@
   var pendingDeletesFlushing = false;
   var pendingDeletesLastBlocked = [];
   function pendingDeletesFlush(opts) {
+    /* v108: purge sends sign from their own per-item snapshot,
+       but in TIME they interleave with the sync flush and the
+       payments rail — the whole flush runs inside the shared
+       cross-context write lock, so a second live context of
+       the app can never overlap a purge with another signed
+       write (the two-context race behind the 2026-11-30
+       identity split). */
+    return biomSyncWriteLock(function () { return pendingDeletesFlushLocked(opts); });
+  }
+  function pendingDeletesFlushLocked(opts) {
     if (pendingDeletesFlushing) return Promise.resolve(0);
     var rec = pendingDeletesRead();
     if (!rec || !rec.items.length) return Promise.resolve(0);
@@ -3173,6 +3360,15 @@
       if (c0.deviceId && !c0.deviceSecret) return Promise.reject(new Error('device credential incomplete — payments unavailable on this device'));
       if (!hasTransport()) return Promise.reject(new Error('no device credential for the payments rail'));
       return Sync.flush().then(function () {
+        /* v108: the read-sign-send-commit cycle runs inside
+           the shared cross-context write lock — this rail and
+           Sync share ONE sequence counter, and the drain above
+           does not stop a SECOND live context of the app from
+           signing in between. */
+        return biomSyncWriteLock(function () { return signedPostLocked(path, bodyObj, retried); });
+      });
+    }
+    function signedPostLocked(path, bodyObj, retried) {
         var c = creds();
         var body = JSON.stringify(bodyObj);
         if (c.deviceId && c.deviceSecret) {
@@ -3187,18 +3383,22 @@
               if (r.seqConsumed === String(seq)) {
                 try { syncPrefSet('biomSyncSeq', String(seq)); } catch (e) {}
               }
-              /* One heal-and-retry on a sequence desync: Sync's
-                 next flush re-registers the device through its
-                 v62 reissue path when it pushes; if that replaced
-                 the credential (and reset the shared counter),
-                 retry this call once under the fresh credential.
-                 If nothing changed, the error is Sync's own
-                 honest wording — no loop, no silent downgrade. */
+              /* One heal-and-retry on a sequence desync.
+                 v108: the heal adopts the server's sequence
+                 under the SAME credential first (Sync.healDesync)
+                 and retries on any successful heal; the flush
+                 fallback covers a heal that needed a full flush
+                 cycle and replaced the credential. If nothing
+                 changed, the error is the honest wording — no
+                 loop, no silent downgrade. */
               if (r.status === 401 && r.json && r.json.code === 'SEQ_DESYNC' && !retried) {
-                return Sync.flush().then(function () {
-                  var c2 = creds();
-                  if (c2.deviceId && c2.deviceId !== c.deviceId) return signedPostOnce(path, bodyObj, true);
-                  throw new Error('device signing is out of step — open Settings, check Scan Sync, tap Sync now, then try the payment again');
+                return Sync.healDesync().then(function (h) {
+                  if (h && h.healed) return signedPostOnce(path, bodyObj, true);
+                  return Sync.flush().then(function () {
+                    var c2 = creds();
+                    if (c2.deviceId && c2.deviceId !== c.deviceId) return signedPostOnce(path, bodyObj, true);
+                    throw new Error('device signing is out of step — open Settings, check Scan Sync, tap Sync now, then try the payment again');
+                  });
                 });
               }
               return r;
@@ -3210,7 +3410,6 @@
           headers: authHeaders(c),
           body: body
         });
-      });
     }
     function relay(path, bodyObj) {
       return signedPost(path, bodyObj).then(function (r) {
