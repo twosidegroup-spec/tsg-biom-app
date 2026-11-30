@@ -341,11 +341,12 @@ function wiringChecks() {
     appSrc.indexOf('Money authorisation rule applied: the match was confirmed on ') !== -1 &&
     appSrc.indexOf('did NOT beat every other enrolled palm by the money margin') !== -1);
 
-  check('VERSION versions: app data version and shell version agree and sit in the chain (v50-era form of this pin)',
+  check('VERSION versions: app data version sits in the chain and the shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (v50-era form of this pin)',
     (function () {
       const dv = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+      const bs = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
       const sv = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-      return !!dv && dv === sv && B.BIOM_DATA_VERSIONS.indexOf(dv) !== -1 && B.BIOM_DATA_VERSIONS.indexOf('v49') !== -1;
+      return !!dv && !!bs && bs === sv && B.BIOM_DATA_VERSIONS.indexOf(dv) !== -1 && B.BIOM_DATA_VERSIONS.indexOf('v49') !== -1;
     })());
   check('MIGRATION v49 remains in the chain as an adoption step', B.BIOM_DATA_VERSIONS.indexOf('v49') !== -1);
   const store49 = {

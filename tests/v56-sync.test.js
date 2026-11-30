@@ -436,11 +436,12 @@ async function e2eTest() {
   // absolute pin on 'v56'; it is now the coherence form — the app
   // data version, the shell version and the newest migration link
   // agree with each other, whatever the current version is.
-  check('VERSION app data version, shell version and newest migration link agree',
+  check('VERSION app data version and newest migration link agree, and the shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95)',
     (function () {
       const dv = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+      const bs = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
       const sv = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-      return !!dv && dv === sv && B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === dv;
+      return !!dv && !!bs && bs === sv && B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === dv;
     })());
 })();
 

@@ -266,8 +266,9 @@ function versionChecks() {
   // living current-version pins are in v38-migration + the v51
   // suite. The v49->v50 adoption proof below is unchanged.
   const appVer = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+  const buildStamp = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
   const shellVer = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-  check('VERSIONS app data version and shell version agree', !!appVer && appVer === shellVer, appVer + ' vs ' + shellVer);
+  check('VERSIONS shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95)', !!buildStamp && buildStamp === shellVer, buildStamp + ' vs ' + shellVer);
   check('VERSIONS the agreed version is in the migration chain', B.BIOM_DATA_VERSIONS.indexOf(appVer) !== -1, appVer);
   check('MIGRATION v50 remains in the chain as an adoption step', B.BIOM_DATA_VERSIONS.indexOf('v50') !== -1);
   const store = {

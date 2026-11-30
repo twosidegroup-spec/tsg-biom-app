@@ -169,13 +169,14 @@ check('FALLBACK v67: the mid-scan camera swap is DELETED in all streams (Chairma
 
 /* ---------- (d) version coherence ---------- */
 const appVer = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+const buildStamp58 = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
 /* v59 pin conversion (named, per the v55/v56/v57 precedent):
    this check pinned v58 absolutely; from v59 it is a COHERENCE
    check — app version, shell and newest chain link agree,
    whatever the current version is. The v58-specific facts
    (the step exists and is the identity) stay pinned below. */
-check('VERSION app data version, shell and newest migration link agree (coherence form since v59)',
-  !!appVer && swSrc.indexOf('tsg-biom-shell-' + appVer) !== -1 &&
+check('VERSION app data version and newest migration link agree, and the shell carries the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v59)',
+  !!appVer && !!buildStamp58 && swSrc.indexOf('tsg-biom-shell-' + buildStamp58) !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === appVer);
 const mig58probeSrc = '{"people":[],"logs":[],"transactions":[],"meta":[]}';
 const mig58probe = B.migrateBiomData(JSON.parse(mig58probeSrc), 'v57', 'v58');

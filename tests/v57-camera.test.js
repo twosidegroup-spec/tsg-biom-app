@@ -339,9 +339,10 @@ check('FROZEN the bars are untouched (EDCC 0.32, PalmNet 0.5895, model palmnet-r
    check — app version, shell version and the newest chain
    link must agree, whatever the current version is. */
 const v57AppVer = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+const v57BuildStamp = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
 const v57ShellVer = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-check('VERSION app data version, shell and newest migration link agree (coherence form since v58)',
-  !!v57AppVer && v57AppVer === v57ShellVer &&
+check('VERSION app data version and newest migration link agree, and the shell agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v58)',
+  !!v57AppVer && !!v57BuildStamp && v57BuildStamp === v57ShellVer &&
   v57AppVer === B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1]);
 
 camChecks().then(function () {

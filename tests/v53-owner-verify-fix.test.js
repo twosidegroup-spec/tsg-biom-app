@@ -358,10 +358,11 @@ check('RECOVERY the confirmation is Delete-All-Data style: named profile, bank c
 // v54 shipped — v53 remains IN the chain as an adoption step;
 // the living current-version pins are in v38-migration + the
 // v54 suite. The v53 proofs in this suite are unchanged.
-check('VERSION app data version and shell version agree', (function () {
+check('VERSION shell version agrees with the app release stamp (the data version stays pinned by its own suites) (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95)', (function () {
   const dv = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
+  const bs = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
   const sv = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-  return !!dv && dv === sv;
+  return !!dv && !!bs && bs === sv;
 })());
 check('VERSION v53 remains in the chain as an adoption step', B.BIOM_DATA_VERSIONS.indexOf('v53') !== -1);
 (function () {

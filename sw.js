@@ -18,7 +18,31 @@
    intermediary copy cannot recreate the old paint one layer
    down, and a non-OK network answer falls back to the cache
    instead of painting a host error page. */
-const CACHE = 'tsg-biom-shell-v95';
+/* v103 (shell self-update — the frozen-shell escape): BUILD is
+   the RELEASE stamp. It is deliberately NOT the data version:
+   APP_DATA_VERSION stays 'v95' because stored-data migration
+   is keyed to it, and freezing every stamp at 'v95' is exactly
+   what froze the Chairman's phone — sw.js stayed byte-identical
+   across the v100, v101 and v102 pushes (it was in none of
+   their path lists), so the browser never saw a worker update;
+   the cache kept the v95 name, so activate never purged it;
+   and index.html's ?b=v95 asset stamps always matched this
+   worker's own build, so app.js was served cache-first behind
+   a 3.5 s background refresh that a 765 KB file on a weak link
+   keeps losing. Every release MUST move BUILD (and with it
+   this file's bytes and the cache name): the new worker then
+   installs on the customer's next open, precaches the fresh
+   shell, skips waiting, deletes every older shell cache on
+   activate and claims the page — fully automatic, no customer
+   action, no update UI (the Chairman's standing law,
+   2026-11-30 11:22). BUILD must equal app.js's BUILD_STAMP
+   and build.txt; tests/v103-shell-selfupdate.test.js pins
+   the three together. */
+const BUILD = 'v103';
+/* Spelled out (not concatenated) so the full cache name stays
+   greppable in this file; the v103 suite pins
+   CACHE === 'tsg-biom-shell-' + BUILD. */
+const CACHE = 'tsg-biom-shell-v103';
 /* v75 (flash fix): the network leg of network-first is TIMED.
    v71–v74 raced nothing: on a stalled connection (a phone on a
    weak signal at the moment of opening) the fetch could hang
@@ -112,6 +136,10 @@ self.addEventListener('fetch', (event) => {
   // hash-verifies are always the bytes currently served, never a
   // stale cached copy.
   if (url.pathname.indexOf('/models/') !== -1 || url.pathname.indexOf('/vendor/') !== -1) return;
+  // v103: build.txt is the app shell's freshness probe — it
+  // must always reach the network, never a cache, or the probe
+  // would compare the running build against a stale stamp.
+  if (url.pathname.endsWith('/build.txt')) return;
 
   const isNav = event.request.mode === 'navigate';
   if (isNav || isShellUrl(url)) {

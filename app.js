@@ -466,6 +466,19 @@
      comparable with pre-v83 cold records. The migration step
      is a pure adoption (see biometrics.js). */
   var APP_DATA_VERSION = 'v95';
+  /* v103 (shell self-update): BUILD_STAMP is the RELEASE
+     stamp — a different axis from APP_DATA_VERSION above.
+     The data version stays 'v95' (stored-data migration is
+     keyed to it and the frozen engine's migration table ends
+     there); the release stamp moves EVERY release and is the
+     build's true identity: it stamps the sync records the
+     server stores (the API whitelists appVersion, 32 chars —
+     until v103 every record claimed 'v95', so a server
+     readout could never say which build a phone ran), it is
+     the running side of the shell freshness probe below, and
+     it must equal sw.js's BUILD and build.txt (pinned by
+     tests/v103-shell-selfupdate.test.js). */
+  var BUILD_STAMP = 'v103';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -515,6 +528,7 @@
     if (bootSplashEl && bootSplashEl.parentNode) bootSplashEl.parentNode.removeChild(bootSplashEl);
     bootSplashEl = null;
     schedulePipelinePrewarm(); // v77: first screen is up — warm the pipeline on idle time
+    scheduleShellSelfCheck(); // v103: first screen is up — the shell freshness probe runs on idle time
   }
   setTimeout(function () { dropBootSplash(); }, SPLASH_MAX_MS);
   /* v77: search boxes re-render a full list from IndexedDB on
@@ -1862,6 +1876,13 @@
            banks against it — a profile whose push died is
            re-queued here, on boot and on every later pull. */
         await reconcileProfiles(rowById, freshTombstones);
+        /* v103: the same summary is the purge readback — a
+           pending-delete item whose ID the server provably
+           no longer holds retires here even when its purge's
+           own 200 response never reached this device (see
+           pendingDeletesReconcile). Optional dep, like the
+           heal: rigs and older wiring simply skip it. */
+        if (deps.purgeReconcile) { try { await deps.purgeReconcile(rowById); } catch (e) {} }
         return state();
       }).catch(function () { return state(); });
     }
@@ -2357,7 +2378,7 @@
   var Sync = createBiomSync({
     B: B,
     modelId: B.PALMNET_MODEL_ID,
-    appVersion: APP_DATA_VERSION,
+    appVersion: BUILD_STAMP, // v103: records carry the real release stamp, not the frozen data version
     /* v74: the sync engine stamps each scan record with the
        real duration its on-screen timer measured. */
     scanDurationMs: function (kind) { return scanDurationForKind(kind); },
@@ -2402,6 +2423,18 @@
        the dep runs only at pull time, long after it exists. */
     loadLocalPeople: function () { return DB.all('people'); },
     purgePending: function (biomId) { return PendingDeletes.has(biomId); },
+    /* v103: the pull tail's purge readback — the wiring
+       supplies the local bank IDs (the module's own guard
+       against retiring an item under a live local bank) and
+       the module decides from the summary. Runs only at pull
+       time, long after PendingDeletes exists. */
+    purgeReconcile: function (rowById) {
+      return DB.all('people').then(function (people) {
+        var local = {};
+        (people || []).forEach(function (p) { if (p && p.id) local[p.id] = true; });
+        return PendingDeletes.reconcile(rowById, local);
+      }).catch(function () { return 0; });
+    },
     saveVersions: function (v) { return DB.setMeta('syncVersions', v); },
     /* v79: the terminal blocked set — Biom IDs this device
        knows are blocked (learned from pulls and blocked flush
@@ -2595,8 +2628,21 @@
       signP = Promise.resolve(item.seq || 0);
     }
     return signP.then(function (usedSeq) {
+      /* v103: every dispatch is counted on the item itself.
+         Until v103 the sender kept only the sequence, so a
+         purge whose 200 response was LOST after the server
+         executed it (the Chairman's TSG-BIO-2842: the API's
+         admin log proves execution at 05:15, 05:20, 10:38 and
+         11:13, each time returning 200 — yet the item fired
+         again on the next boot) was indistinguishable from a
+         purge never sent, and retirement depended entirely on
+         that one fragile response being processed. The count
+         and the last status are what the readback retirement
+         below reasons over. */
+      item.attempts = (typeof item.attempts === 'number' && isFinite(item.attempts) ? item.attempts : 0) + 1;
       return fetchWithTimeout(url, { method: 'POST', headers: headers, body: JSON.stringify(body) }, 15000).then(function (res) {
         item.seq = usedSeq; // any HTTP answer proves the round trip — the server saw this sequence
+        item.lastHttpStatus = res.status;
         if (res.status === 200) return 'confirmed';
         if (res.status === 409) {
           return readJsonSafeLocal(res).then(function (errBody) {
@@ -2645,7 +2691,48 @@
     return chain.then(function () { pendingDeletesFlushing = false; return done; })
       .catch(function () { pendingDeletesFlushing = false; return done; });
   }
-  var PendingDeletes = { add: pendingDeletesAdd, remove: pendingDeletesRemove, has: pendingDeletesHas, flush: pendingDeletesFlush, lastBlocked: function () { return pendingDeletesLastBlocked.slice(); } };
+  /* v103: readback retirement. Called from the sync pull's
+     tail (the wiring's purgeReconcile dep) with the summary
+     the pull just fetched (rowById) and the Biom IDs of the
+     banks this device still holds locally. An item retires
+     here when ALL of these hold:
+       - at least one purge POST was dispatched for it from
+         this record (attempts >= 1: the removal was actually
+         sent — an item never yet sent keeps its flush);
+       - the ID is ABSENT from the server summary in every
+         form (no live profile, no tombstone row: a completed
+         purge deletes the record outright, so absence is the
+         server's own proof the removal stands);
+       - no local bank stands under the ID (a fresh local
+         registration is never "reconciled" away — its purge
+         item was already cancelled by finishEnrollment, and
+         if one somehow remains, the send path's conflict
+         rules, not this readback, decide it).
+     This is the structural close for the lost-response case:
+     the purge executed server-side, its 200 never reached
+     the phone (weak link, killed tab), and until v103 the
+     item could only re-fire forever. The next successful
+     pull now retires it from the server's own state — no
+     customer action, no extra purge POST. A genuinely
+     failed purge (the ID still on the server, in any form)
+     is untouched here and keeps retrying through the flush.
+     Resolves the number retired. */
+  function pendingDeletesReconcile(rowById, localIds) {
+    var rec = pendingDeletesRead();
+    if (!rec || !rec.items.length || !rowById) return Promise.resolve(0);
+    var before = rec.items.length;
+    rec.items = rec.items.filter(function (it) {
+      if (!it || !it.biomId) return false;
+      var sent = typeof it.attempts === 'number' && it.attempts >= 1;
+      var onServer = Object.prototype.hasOwnProperty.call(rowById, it.biomId);
+      var heldLocally = !!(localIds && localIds[it.biomId]);
+      return !(sent && !onServer && !heldLocally);
+    });
+    var retired = before - rec.items.length;
+    if (retired) pendingDeletesWrite(rec);
+    return Promise.resolve(retired);
+  }
+  var PendingDeletes = { add: pendingDeletesAdd, remove: pendingDeletesRemove, has: pendingDeletesHas, flush: pendingDeletesFlush, reconcile: pendingDeletesReconcile, lastBlocked: function () { return pendingDeletesLastBlocked.slice(); } };
 
   var Research = createBiomResearch({
     getConsent: function () { return researchConsentState(); },
@@ -12924,7 +13011,84 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
     if (swReloadPending && !swFlowBusy()) {
       swReloadPending = false;
       window.location.reload();
+      return;
     }
+    /* v103: a shell self-update held for a busy flow is
+       delivered at the same settle points (see the probe
+       below) — the SW update reload above keeps priority:
+       it may land the very build the probe is chasing. */
+    if (shellRefreshPending && !shellRefreshBlocked()) fireShellRefresh(shellRefreshPending);
+  }
+  /* ---------------- Shell self-update probe (v103) ------------
+     The second layer of the frozen-shell escape (the first is
+     the service worker's own per-release stamp: a new BUILD
+     in sw.js makes the browser install a new worker, which
+     precaches the fresh shell and deletes the old caches on
+     activate — see sw.js). This layer covers a running shell
+     that somehow still is not the served one (a worker update
+     that never landed, a cache the worker kept): on boot,
+     once the first screen is up and the browser is idle, the
+     app fetches the tiny build.txt (network-only in sw.js,
+     cache-busted and no-store here, so no cache can answer
+     for the server) and compares its stamp with BUILD_STAMP.
+     On a mismatch it performs exactly ONE hard refresh for
+     that served stamp: the attempt is persisted FIRST (so no
+     boot can ever loop), the app's shell caches — and only
+     those; IndexedDB, which holds the wallet banks, profiles,
+     outbox and chat, is never touched — are deleted, and the
+     page reloads into the served shell. The shared boot-reload
+     guard is spent under the canonical key so the service-
+     worker update delivery cannot stack a second reload for
+     the same upgrade. If a scan, a money commit, an enrolment
+     or an Add Money flow is in flight, the refresh is held
+     and delivered by checkPendingSwReload when the flow
+     settles — or, if the session ends first, re-detected on
+     the next boot (the attempt is recorded only when the
+     refresh actually fires). Fully automatic and silent, per
+     the Chairman's standing law (2026-11-30 11:22): no update
+     UI, no prompt, nothing asked of the customer. */
+  var shellCheckScheduled = false;
+  var shellRefreshPending = null;
+  function shellRefreshBlocked() {
+    if (swFlowBusy()) return true;
+    try {
+      var activePage = document.querySelector('section.page.active');
+      if (activePage && (activePage.id === 'page-enroll' || activePage.id === 'page-topup')) return true;
+    } catch (e) {}
+    return false;
+  }
+  function scheduleShellSelfCheck() {
+    if (shellCheckScheduled) return;
+    shellCheckScheduled = true;
+    var run = function () { runShellSelfCheck(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 });
+    else setTimeout(run, 2500);
+  }
+  function runShellSelfCheck() {
+    if (typeof fetch === 'undefined') return;
+    fetchWithTimeout('build.txt?_sb=' + Date.now(), { cache: 'no-store' }, 8000).then(function (r) {
+      if (!r || !r.ok) return null;
+      return r.text();
+    }).then(function (t) {
+      if (!t) return;
+      var served = String(t).trim();
+      if (!/^v[0-9]+$/.test(served) || served === BUILD_STAMP) return;
+      var attempted = null;
+      try { attempted = localStorage.getItem('biomShellRefresh:' + served); } catch (e) {}
+      if (attempted) return; // this served build already got its one refresh — never loop
+      if (shellRefreshBlocked()) { shellRefreshPending = served; return; }
+      fireShellRefresh(served);
+    }).catch(function () {});
+  }
+  function fireShellRefresh(servedStamp) {
+    shellRefreshPending = null;
+    try { localStorage.setItem('biomShellRefresh:' + servedStamp, String(Date.now())); } catch (e) {}
+    try { bootReloadSpent(newestBuild(servedStamp, bootReloadKey)); } catch (e) {}
+    var reload = function () { window.location.reload(); };
+    if (!window.caches || typeof caches.keys !== 'function') { reload(); return; }
+    caches.keys().then(function (keys) {
+      return Promise.all(keys.filter(function (k) { return k.indexOf('tsg-biom-shell-') === 0; }).map(function (k) { return caches.delete(k); }));
+    }).then(reload, reload);
   }
   if ('serviceWorker' in navigator) {
     var swHadController = !!navigator.serviceWorker.controller;
