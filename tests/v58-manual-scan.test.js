@@ -175,7 +175,7 @@ const buildStamp58 = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
    check — app version, shell and newest chain link agree,
    whatever the current version is. The v58-specific facts
    (the step exists and is the identity) stay pinned below. */
-check('VERSION app data version and newest migration link agree, and the shell carries the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v59)',
+check('VERSION app data version and newest migration link agree, and the shell carries the app release stamp (v104 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v59)',
   !!appVer && !!buildStamp58 && swSrc.indexOf('tsg-biom-shell-' + buildStamp58) !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === appVer);
 const mig58probeSrc = '{"people":[],"logs":[],"transactions":[],"meta":[]}';

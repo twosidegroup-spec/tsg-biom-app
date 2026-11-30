@@ -201,7 +201,7 @@ function wiringChecks() {
   check('WIRING the terminal method note goes through refreshFlashUi (one owner of the note)',
     appSrc.indexOf("refreshFlashUi('terminal');") !== -1);
   check('WIRING the disabled toggle state has a style', cssSrc.indexOf('.camtoggle button:disabled') !== -1);
-  check('WIRING versions: app data version sits in the chain and the shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (v49-era form of this pin)',
+  check('WIRING versions: app data version sits in the chain and the shell version agrees with the app release stamp (v104 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (v49-era form of this pin)',
     (function () {
       const dv = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
       const bs = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];

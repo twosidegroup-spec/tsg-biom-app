@@ -64,7 +64,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const appVer59 = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
 const buildStamp59 = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
 const shellVer59 = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-check('VERSION app data version sits in the chain and the shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95)',
+check('VERSION app data version sits in the chain and the shell version agrees with the app release stamp (v104 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95)',
   !!appVer59 && !!buildStamp59 && buildStamp59 === shellVer59 && B.BIOM_DATA_VERSIONS.indexOf(appVer59) !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === appVer59,
   appVer59 + ' vs ' + shellVer59);

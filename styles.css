@@ -905,6 +905,34 @@ body.mode-customer.role-merchant #page-terminal .check{color:var(--text)}
   body.mode-owner #page-terminal .card>.row:has(#termStore){flex-direction:column}
 }
 
+/* ---- Medium screens (v104, Chairman's laptop/tablet order,
+   2026-11-30 12:39) ------------------------------------------
+   The band between the phone rules (<=640) and the desktop
+   shell (>=1024) used to inherit the base sheet untouched:
+   main ran to its 1180px cap, so on a tablet portrait or a
+   small laptop window every customer screen stretched edge
+   to edge — the wallet card became a wide shallow banner, the
+   enrol form a full-width sheet, the wallet page showed its
+   page-title block AND the card's own greeting, and the
+   merchant camera block swelled past 750px wide. The medium
+   band now takes the SAME composed shell as the desktop: the
+   customer face is the centred 640px app column, the enrol
+   form its 680px column, and the merchant face a centred
+   860px column (its two-column POS grid still starts at
+   1024). Colours, radii and material are untouched — this is
+   arrangement only, exactly like the desktop block above. */
+@media (min-width:641px) and (max-width:1023px){
+  body.mode-customer:not(.role-none) .topbar{margin:0 auto;max-width:640px;width:100%}
+  body.mode-customer:not(.role-none) main{margin:0 auto;max-width:640px}
+  body.mode-customer:not(.role-none) .footer{margin:0 auto;max-width:640px}
+  #page-wallet>h1,#page-wallet>.sub{display:none}
+  body.mode-owner #page-wallet>h1,body.mode-owner #page-wallet>.sub{display:block}
+  #page-enrol .enroll-main{max-width:680px;margin:0 auto}
+  body.mode-customer.role-merchant .topbar{max-width:860px}
+  body.mode-customer.role-merchant main{max-width:860px}
+  body.mode-customer.role-merchant .footer{max-width:860px}
+}
+
 /* ---- Installed app: the header stays pinned ------------------ */
 @media (display-mode:standalone){
   .topbar{padding-top:calc(12px + env(safe-area-inset-top))}

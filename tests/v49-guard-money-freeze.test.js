@@ -341,7 +341,7 @@ function wiringChecks() {
     appSrc.indexOf('Money authorisation rule applied: the match was confirmed on ') !== -1 &&
     appSrc.indexOf('did NOT beat every other enrolled palm by the money margin') !== -1);
 
-  check('VERSION versions: app data version sits in the chain and the shell version agrees with the app release stamp (v103 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (v50-era form of this pin)',
+  check('VERSION versions: app data version sits in the chain and the shell version agrees with the app release stamp (v104 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (v50-era form of this pin)',
     (function () {
       const dv = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
       const bs = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];

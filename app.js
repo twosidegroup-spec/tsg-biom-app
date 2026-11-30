@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v103';
+  var BUILD_STAMP = 'v104';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -3603,14 +3603,20 @@
           throw err;
         });
       }
-      // Constraint ladder (v17): a bare-string facingMode is an EXACT
-      // requirement, and on multi-lens Android phones the exact request
-      // is the classic OverconstrainedError - the camera "troubles" on
-      // both front and back. Try exact first, then the same facing as a
-      // preference, then any camera at all - a working camera on the
-      // other side beats no camera. NotReadableError means the previous
-      // camera has not released yet: wait briefly and retry the ladder
-      // once before giving up.
+      // Constraint ladder (v17, order reversed in v104): a bare-string
+      // facingMode is an EXACT requirement, and on multi-lens Android
+      // phones the exact request is the classic OverconstrainedError -
+      // the camera "troubles" on both front and back. v104 (Chairman's
+      // laptop/tablet order, 2026-11-30 12:39): the ladder now asks the
+      // facing as a PREFERENCE first, the exact form second, then any
+      // camera at all. A laptop or tablet has ONE camera, usually with
+      // no reported facing at all — for it the exact form is a failed
+      // (or refused) first attempt on every cold start, while the
+      // preference names the same front camera wherever one exists
+      // and falls back to whatever camera the device has instead of
+      // erroring. A working camera on the other side beats no camera.
+      // NotReadableError means the previous camera has not released
+      // yet: wait briefly and retry the ladder once before giving up.
       function gum(facing, exact) {
         // v38: scanner-appropriate resolution. The scan only ever
         // reads the palm square (warped to a fixed 128x128 ROI from
@@ -3630,14 +3636,18 @@
         // the exact-first order pays the multi-lens Android
         // OverconstrainedError round trip (the v17 note above) on
         // every tap, before the camera that works is even asked.
-        // A cold start keeps the v17 order exactly. Either way
-        // the ladder then falls to any camera, and the
+        // v104: EVERY start now asks preference-first, cold starts
+        // included (the v104 note on the ladder above): on a
+        // single-camera laptop or tablet the exact form can fail
+        // outright, so the camera that works is asked first
+        // everywhere, and the exact form remains as the second
+        // rung for devices where the preference is refused.
+        // Either way the ladder then falls to any camera, and the
         // NotReadableError retry releases the outgoing camera
         // before waiting, restoring the precondition the pre-v57
         // entry stop() provided.
-        var firstExact = !replacing;
-        return gum(facingMode, firstExact).catch(function (e1) {
-          if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'NotFoundError')) return gum(facingMode, !firstExact);
+        return gum(facingMode, false).catch(function (e1) {
+          if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'NotFoundError')) return gum(facingMode, true);
           throw e1;
         }).catch(function (e2) {
           if (e2 && (e2.name === 'OverconstrainedError' || e2.name === 'NotFoundError')) return gum(null, false);

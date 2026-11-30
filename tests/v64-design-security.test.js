@@ -89,7 +89,7 @@ check('MODEL a context without SubtleCrypto fails soft with the reason stated, o
 
 /* ---------- service worker (Seat 2 M-3) ---------------------------- */
 check('SW the shell is v88 and models/ + vendor/ are network-only (never cached; (v95 named pin change: merchant terminal lightest))',
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v103'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v104'") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/models/')") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1);
 
