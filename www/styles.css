@@ -153,7 +153,24 @@ button{font-family:inherit}
 /* ---- Pages, type, generic surfaces ------------------------- */
 main{max-width:1180px;margin:0 auto;padding:24px 20px 132px}
 section.page{display:none}
-section.page.active{display:block;animation:pagein var(--dur-page) var(--ease-emph) both}
+/* v105: NO fill mode on the page entry animation. With
+   `both`, the forwards fill kept a computed translateY(0)
+   transform on every active section forever — and any
+   non-none transform makes the section the containing block
+   AND a stacking context for its descendants, so the money
+   sheets' position:fixed centred on the SECTION instead of
+   the viewport (top cropped under the topbar whenever the
+   page was taller than the viewport — the Chairman's laptop
+   screenshots, 2026-11-30 13:54) and their z-index 90/91
+   lost to the body-level backdrop's 80, painting the veil
+   OVER the sheet (the whole-screen frost). The fill was
+   visually free to drop: the `to` state (opacity 1, no
+   transform) is exactly the sections' base style, and the
+   backwards fill never showed (inactive pages are
+   display:none). The 280ms entry motion is unchanged; once
+   it settles, the section is a plain block and fixed sheets
+   centre on the viewport, above the veil. */
+section.page.active{display:block;animation:pagein var(--dur-page) var(--ease-emph)}
 @keyframes pagein{from{opacity:0;transform:translateY(8px)}to{opacity:1}}
 h1{font-size:26px;margin:8px 0 6px;color:var(--text);letter-spacing:.2px}
 h2{font-size:20px;font-weight:700;margin:0 0 10px;color:var(--text)}
@@ -849,9 +866,15 @@ body.mode-customer.role-merchant #page-terminal .check{color:var(--text)}
   #page-wallet>h1,#page-wallet>.sub{display:none}
   body.mode-owner #page-wallet>h1,body.mode-owner #page-wallet>.sub{display:block}
   /* Money flows as centred desktop sheets over a dimmed,
-     blurred field. On mobile they stay in-flow app sheets. */
-  .sheet-backdrop{position:fixed;inset:0;background:rgba(16,46,72,.42);z-index:80;
-    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+     blurred field. On mobile they stay in-flow app sheets.
+     v105: the veil is a LIGHT dim (.28 / 2px blur) — the old
+     .42 / 3px weight read as the whole system freezing over
+     in heavy frost on the Chairman's laptop (2026-11-30
+     13:54). Opacity/blur weight only; the palette is
+     untouched. The >=641 block below carries the same veil
+     into the medium band. */
+  .sheet-backdrop{position:fixed;inset:0;background:rgba(16,46,72,.28);z-index:80;
+    -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
     transition:opacity var(--dur-state) var(--ease-std)}
   #walletAdd:not(.hidden),#walletSend:not(.hidden),#walletPay:not(.hidden){
     position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
@@ -931,6 +954,40 @@ body.mode-customer.role-merchant #page-terminal .check{color:var(--text)}
   body.mode-customer.role-merchant .topbar{max-width:860px}
   body.mode-customer.role-merchant main{max-width:860px}
   body.mode-customer.role-merchant .footer{max-width:860px}
+}
+
+/* ---- Sheets on medium + desktop (v105, the Chairman's
+   laptop screenshots, 2026-11-30 13:54) --------------------
+   The centred fixed-sheet treatment existed only at >=1024.
+   In the medium band the money sheets stayed in-flow glass
+   cards at full column width while the backdrop — displayed
+   by body.sheet-open but positioned only in the desktop
+   block — rendered as an unpositioned in-flow div: the whole
+   screen read as heavy frost, and the page behind kept its
+   own scrollbar and scroll. From 641px up the sheets now
+   share ONE treatment: a light-dim fixed veil, the sheet a
+   centred card capped at 92vh scrolling internally, the page
+   behind scroll-locked, and the scan sheet's camera block
+   height-capped so its Front/Back + Flash controls, status
+   pill and actions are all visible without scrolling (the
+   4/4.3 wrap at 560px wide is ~600px tall on its own and
+   pushed them below the fold). Phone widths (<=640) are
+   untouched — the in-flow phone sheet is the accepted
+   composition. */
+@media (min-width:641px){
+  body.sheet-open{overflow:hidden}
+  .sheet-backdrop{position:fixed;inset:0;background:rgba(16,46,72,.28);z-index:80;
+    -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+    transition:opacity var(--dur-state) var(--ease-std)}
+  #walletAdd:not(.hidden),#walletSend:not(.hidden),#walletPay:not(.hidden){
+    position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(480px,94vw);max-height:92vh;overflow:auto;z-index:90;
+    box-shadow:var(--shadow-l2);margin:0;background:var(--surface2)}
+  #walletScanCard:not(.hidden){
+    position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(560px,94vw);max-height:92vh;overflow:auto;z-index:91;
+    box-shadow:var(--shadow-l2);margin:0;background:var(--surface2)}
+  #walletScanCard .camwrap{aspect-ratio:auto;height:min(44vh,400px)}
 }
 
 /* ---- Installed app: the header stays pinned ------------------ */

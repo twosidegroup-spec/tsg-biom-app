@@ -236,7 +236,7 @@ async function camChecks() {
     const video = makeVideo2();
     const out = await Cam.start(video, 'user', 'enrollPalm');
     check('COLD start resolves with the stream attached', out === sUser && video.srcObject === sUser && Cam.stream === sUser);
-    check('COLD start asks the facing as a preference first (v104 named pin change: the v17 exact-first order reversed on the Chairman\'s laptop/tablet order 2026-11-30 — single-camera devices open first-try)', calls.length === 1 && typeof calls[0].video.facingMode === 'object' && calls[0].video.facingMode.ideal === 'user',
+    check('COLD start asks the facing as a preference first (v105 named pin change: the v17 exact-first order reversed on the Chairman\'s laptop/tablet order 2026-11-30 — single-camera devices open first-try)', calls.length === 1 && typeof calls[0].video.facingMode === 'object' && calls[0].video.facingMode.ideal === 'user',
       JSON.stringify(calls[0] && calls[0].video.facingMode));
     check('COLD the mirror follows the attached track (front -> mirrored)', video.mirrorCalls.length >= 1 && video.mirrorCalls[video.mirrorCalls.length - 1] === true);
   }
@@ -344,7 +344,7 @@ check('FROZEN the bars are untouched (EDCC 0.32, PalmNet 0.5895, model palmnet-r
 const v57AppVer = (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1];
 const v57BuildStamp = (appSrc.match(/var BUILD_STAMP = '(v\d+)'/) || [])[1];
 const v57ShellVer = (swSrc.match(/tsg-biom-shell-(v\d+)/) || [])[1];
-check('VERSION app data version and newest migration link agree, and the shell agrees with the app release stamp (v104 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v58)',
+check('VERSION app data version and newest migration link agree, and the shell agrees with the app release stamp (v105 named pin change: the shell version follows the app release stamp BUILD_STAMP; the data version stays v95) (coherence form since v58)',
   !!v57AppVer && !!v57BuildStamp && v57BuildStamp === v57ShellVer &&
   v57AppVer === B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1]);
 

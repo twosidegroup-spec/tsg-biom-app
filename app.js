@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v104';
+  var BUILD_STAMP = 'v105';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1223,6 +1223,85 @@
     }
     var profileNoteSeq = 0;
     var profilePushedSeq = {};
+    /* v105: profile emits that could not be sealed YET. The
+       seal is the one gate the profile path has and the scan
+       path does not: the wiring resolves null while the vault
+       is not ready, and a WebCrypto failure rejects. Before
+       v105 either outcome silently ate the emit — the queue
+       push lived inside sealing.then(pushNow) under a
+       swallowing catch, and the only recovery was "the next
+       bank change re-emits", which for a fresh enrolment is
+       the one change that never comes in-session (the
+       Chairman's 2026-11-30 13:52 enrolment: the enrol and
+       topup scan records committed at 13:52:33 / 13:52:54,
+       zero profile POSTs were ever attempted, and TSG-BIO-2841
+       stayed the 25 Nov tombstone; the same gate ate the
+       emits the v100 409 re-emit and the v102 reconcile tried
+       to make through this same function). A pending emit
+       holds the UNSEALED core in memory only — never
+       persisted, never queued, never sent — and is retried at
+       every flush start and flush end and on the backoff
+       ladder until it seals and queues, or a newer note for
+       the same Biom ID supersedes it. Fail-closed is
+       unchanged: a plaintext bank is never queued or posted. */
+    var pendingProfileEmits = {}; // biomId -> { core, seq }
+    function pendProfileEmit(core, seq) {
+      var id = core && core.biomId;
+      if (!id) return;
+      var held = pendingProfileEmits[id];
+      if (held && held.seq > seq) return; // a newer emit already waits
+      pendingProfileEmits[id] = { core: core, seq: seq };
+      scheduleBackoff(); // a retry is owed even if nothing else happens
+    }
+    function pushProfileCore(sealedCore, seq) {
+      if (!sealedCore) return;
+      if ((profilePushedSeq[sealedCore.biomId] || 0) > seq) return; // a newer note already queued
+      profilePushedSeq[sealedCore.biomId] = seq;
+      var held = pendingProfileEmits[sealedCore.biomId];
+      if (held && held.seq <= seq) delete pendingProfileEmits[sealedCore.biomId];
+      // Only the newest bank per person matters: an older queued
+      // upsert for the same Biom ID is replaced, never duplicated.
+      queue = queue.filter(function (it) { return !(it.type === 'profile' && it.record.biomId === sealedCore.biomId); });
+      queue.push({ type: 'profile', record: sealedCore });
+      persist();
+      scheduleFlush();
+    }
+    function attemptProfileEmit(core, seq, sealing, hasSealDep) {
+      ensureLoaded().then(function () {
+        if (!hasSealDep) { pushProfileCore(core, seq); return; }
+        if (!sealing) { pendProfileEmit(core, seq); return; }
+        return sealing.then(function (sealedCore) {
+          if (sealedCore) pushProfileCore(sealedCore, seq);
+          else pendProfileEmit(core, seq);
+        }, function () { pendProfileEmit(core, seq); });
+      }).catch(function () { pendProfileEmit(core, seq); });
+    }
+    /* Retry every pending emit's seal. Runs at flush start
+       (so a scan's flush carries a waiting profile with it)
+       and again at flush end (so a vault that comes up during
+       the flush's own network time is caught by the same
+       flush cycle, via the flushAgain re-run). Resolves the
+       number of emits that queued. */
+    function retryPendingProfileEmits() {
+      var ids = Object.keys(pendingProfileEmits);
+      if (!ids.length || !deps.encryptProfileCore) return Promise.resolve(0);
+      var landed = 0;
+      var chain = Promise.resolve();
+      ids.forEach(function (id) {
+        chain = chain.then(function () {
+          var held = pendingProfileEmits[id];
+          if (!held) return null;
+          if ((profilePushedSeq[id] || 0) > held.seq) { delete pendingProfileEmits[id]; return null; }
+          var sealing = null;
+          try { sealing = deps.encryptProfileCore(held.core); } catch (e) { sealing = null; }
+          if (!sealing) return null;
+          return sealing.then(function (sealedCore) {
+            if (sealedCore) { pushProfileCore(sealedCore, held.seq); landed++; }
+          }, function () {});
+        });
+      });
+      return chain.then(function () { return landed; });
+    }
     function noteProfile(person) {
       if (!active()) return false;
       var core = deps.B.syncProfileRecord(person, deps.now());
@@ -1241,24 +1320,18 @@
          order can then slip, which carries no server semantics —
          profiles upsert by Biom ID, scans are append-only); the
          per-person sequence guard keeps the LAST call's bank the
-         queued one even if an earlier seal resolves late. */
+         queued one even if an earlier seal resolves late.
+         v105: the deferral above is no longer a silent drop —
+         a failed or null seal now parks the emit in
+         pendingProfileEmits (see the v105 block above) and the
+         flush machinery retries it until it lands. */
       var mySeq = ++profileNoteSeq;
-      var sealing = deps.encryptProfileCore ? deps.encryptProfileCore(core) : null;
-      function pushNow(sealedCore) {
-        if (!sealedCore) return;
-        if ((profilePushedSeq[sealedCore.biomId] || 0) > mySeq) return; // a newer note already queued
-        profilePushedSeq[sealedCore.biomId] = mySeq;
-        // Only the newest bank per person matters: an older queued
-        // upsert for the same Biom ID is replaced, never duplicated.
-        queue = queue.filter(function (it) { return !(it.type === 'profile' && it.record.biomId === sealedCore.biomId); });
-        queue.push({ type: 'profile', record: sealedCore });
-        persist();
-        scheduleFlush();
+      var hasSealDep = !!deps.encryptProfileCore;
+      var sealing = null;
+      if (hasSealDep) {
+        try { sealing = deps.encryptProfileCore(core); } catch (e) { sealing = null; }
       }
-      ensureLoaded().then(function () {
-        if (!sealing) { pushNow(core); return; }
-        return sealing.then(pushNow);
-      }).catch(function () {});
+      attemptProfileEmit(core, mySeq, sealing, hasSealDep);
       return true;
     }
 
@@ -1463,6 +1536,12 @@
       if (flushing || keyRejected || revoked || bankOwnedElsewhere || seqDesync || !active()) return Promise.resolve(state());
       flushing = true;
       return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
+        /* v105: a profile emit waiting on its seal is retried
+           FIRST, so this flush — whatever record triggered it —
+           carries the waiting profile in the same flush window
+           (a fresh enrolment's profile lands with its enrol
+           scan, not at some later boot's pull). */
+        await retryPendingProfileEmits();
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
@@ -1703,6 +1782,14 @@
           for (var dt = 0; dt < deferredTombstones.length; dt++) queue.push(deferredTombstones[dt]);
           await persist();
         }
+        /* v105: retry the seal-waiting profile emits once more
+           at the end of the flush — the vault may have come up
+           during this flush's own network time. An emit that
+           queues here sets flushAgain via scheduleFlush, so the
+           re-run below sends it in this same flush cycle; one
+           still waiting re-arms the backoff ladder. */
+        await retryPendingProfileEmits();
+        if (Object.keys(pendingProfileEmits).length) scheduleBackoff();
         flushing = false;
         deps.onStatus();
         /* v88: records created while this flush ran asked for
@@ -1717,8 +1804,9 @@
       }).catch(function () {
         flushing = false;
         /* v88: even an unexpected engine error leaves a queued
-           record with a scheduled next attempt, never stranded. */
-        if (queue && queue.length && active()) scheduleBackoff();
+           record with a scheduled next attempt, never stranded.
+           v105: a seal-waiting profile emit counts too. */
+        if (active() && ((queue && queue.length) || Object.keys(pendingProfileEmits).length)) scheduleBackoff();
         return state();
       });
     }
@@ -3286,9 +3374,40 @@
      not ready, so LOCAL on-device saves keep working exactly
      as before; only the off-device copy is refused. The sole
      caller of this function is the sync engine wiring. */
+  /* v105: the vault gets ONE bounded re-init attempt per
+     session before a seal concedes null. Vault.init's failure
+     branches are one-shot — a transient IDB or key-import
+     failure at boot left Vault.ready false for the whole
+     session with no retry anywhere, and every profile emit in
+     that session then resolved null here (the scan records,
+     which never seal, flowed on — the 2026-11-30 13:52 field
+     signature). Re-init is the same call the boot chain makes;
+     it is tried once, shared while in flight, and never
+     weakens the fail-closed rule: still null, never a
+     plaintext core, when the vault genuinely cannot come up. */
+  Vault.ensureReady = function () {
+    if (Vault.ready) return Promise.resolve(true);
+    if (Vault._ensureReadyP) return Vault._ensureReadyP;
+    if (Vault._ensureReadyTried) return Promise.resolve(false);
+    Vault._ensureReadyTried = true;
+    Vault._ensureReadyP = Vault.init().then(function () {
+      Vault._ensureReadyP = null;
+      return Vault.ready;
+    }, function () { Vault._ensureReadyP = null; return false; });
+    return Vault._ensureReadyP;
+  };
   Vault.encryptProfileCore = function (core) {
-    if (!Vault.ready) return Promise.resolve(null);
-    return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid);
+    if (Vault.ready) return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid);
+    /* The typeof guard keeps this function's fail-closed
+       contract (resolve null when the vault cannot seal)
+       true even when it is exercised without its sibling —
+       the v73 suite extracts this function on its own. In
+       the shipped app ensureReady is always defined above. */
+    var ensure = (typeof Vault.ensureReady === 'function') ? Vault.ensureReady() : Promise.resolve(false);
+    return ensure.then(function (ok) {
+      if (!ok || !Vault.ready) return null;
+      return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid);
+    });
   };
   /* The v61 conversion sweep: seal every still-encoded bank in
      the raw store, write back only the rows that changed, then
@@ -5180,7 +5299,21 @@
       this.started = true;
       prewarmPalmPipeline();
     },
-    enterScanView: function () { this.start(); },
+    enterScanView: function () {
+      this.start();
+      /* v105: a warm that FAILED (a parts fetch lost to a weak
+         link during an earlier dwell) used to be a dead end —
+         start() is a no-op once started, so every scan surface
+         mounted afterwards still met the unsettled pipeline
+         and the first capture attempt died on the warm gate
+         with 'Nothing was stored'. Mounting a scan view is the
+         clearest intent signal there is, so the failed warm is
+         retried there: it re-runs during the dwell the surface
+         itself provides (the enrol details step, the picker,
+         a sheet opening) instead of inside the capture.
+         retryWarm is a no-op unless the state is 'failed'. */
+      if (palmWarmState === 'failed') this.retryWarm();
+    },
     /* v83: the readiness signal the scan-start gates wait on.
        Starts the pre-warm if nothing has, and resolves with the
        settled state ('ready' | 'failed'); never rejects. */
@@ -7410,8 +7543,12 @@
        capture — kick the (idempotent) pipeline start here too,
        so the deep pre-warm is running at full intent while the
        user reaches for Start Camera, not only from the
-       boot-idle slot and the view mount. */
-    try { Pipeline.start(); } catch (e) {}
+       boot-idle slot and the view mount.
+       v105: the kick is enterScanView, not start — if the
+       warm that ran during the details step FAILED (a weak
+       link dropped a parts fetch), this is where it retries,
+       while the user is still reaching for Start Camera. */
+    try { Pipeline.enterScanView(); } catch (e) {}
     // Fresh design (Chairman's order, 2026-11-29): the palm
     // step opens with the camera OFF — the user turns it on
     // with Start Camera, and the guided capture begins only

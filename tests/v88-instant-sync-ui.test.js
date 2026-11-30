@@ -249,9 +249,9 @@ async function main() {
     cssSrc.indexOf('.balcard .balnum{font-size:var(--fs-display)') !== -1);
   check('UI the bottom nav carries the Scan emphasis (nav-scan) on the Scanner tab',
     htmlSrc.indexOf('data-page="scanner" class="nav-scan"') !== -1 && cssSrc.indexOf('.nav button.nav-scan') !== -1);
-  check('VERSION app, shell, chain and stamps agree at v95 data / v104 shell (v104 named pin change: the shell carries the release stamp)',
+  check('VERSION app, shell, chain and stamps agree at v95 data / v105 shell (v105 named pin change: the shell carries the release stamp)',
     (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-    swSrc.indexOf("CACHE = 'tsg-biom-shell-v104'") !== -1 &&
+    swSrc.indexOf("CACHE = 'tsg-biom-shell-v105'") !== -1 &&
     B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
     htmlSrc.indexOf('app.js?b=v95') !== -1 && htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1);
 

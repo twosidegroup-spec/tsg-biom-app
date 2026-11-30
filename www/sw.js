@@ -38,11 +38,11 @@
    2026-11-30 11:22). BUILD must equal app.js's BUILD_STAMP
    and build.txt; tests/v103-shell-selfupdate.test.js pins
    the three together. */
-const BUILD = 'v104';
+const BUILD = 'v105';
 /* Spelled out (not concatenated) so the full cache name stays
    greppable in this file; the v103 suite pins
    CACHE === 'tsg-biom-shell-' + BUILD. */
-const CACHE = 'tsg-biom-shell-v104';
+const CACHE = 'tsg-biom-shell-v105';
 /* v75 (flash fix): the network leg of network-first is TIMED.
    v71–v74 raced nothing: on a stalled connection (a phone on a
    weak signal at the moment of opening) the fetch could hang

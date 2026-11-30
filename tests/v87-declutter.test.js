@@ -32,7 +32,7 @@ function check(name, cond, detail) {
 
 /* ---- version mechanics ---- */
 check('APP_DATA_VERSION is v95', appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1);
-check('SW cache is tsg-biom-shell-v104', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v104';") !== -1);
+check('SW cache is tsg-biom-shell-v105', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v105';") !== -1);
 check('index.html build meta is v95', htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1);
 check('index.html version line reads App v95', htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1);
 check('index.html asset stamps are ?b=v95', htmlSrc.indexOf('app.js?b=v95') !== -1 && htmlSrc.indexOf('styles.css?b=v95') !== -1 && htmlSrc.indexOf('?b=v86') === -1);

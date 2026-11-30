@@ -376,7 +376,7 @@ async function main() {
   }
 
   /* ---------- 7. vault UX + wiring source pins ------------------- */
-  check('VERSION app and shell agree at v95 data / v104 shell (v104 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)', appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 && swSrc.indexOf('tsg-biom-shell-v104') !== -1);
+  check('VERSION app and shell agree at v95 data / v105 shell (v105 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)', appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 && swSrc.indexOf('tsg-biom-shell-v105') !== -1);
   check('VERSION v95 is the newest chain link (v95 named pin change: merchant terminal lightest)', B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
   const vaultIds = ['vaultStatus', 'vaultReport', 'vaultBanks', 'vaultSetup', 'vaultSheetSetup', 'vaultPass1', 'vaultPass2', 'vaultAckInput', 'vaultAckBtn', 'vaultSetupMsg', 'vaultActions', 'vaultConvertBtn', 'vaultShowPass', 'vaultShowBtn', 'vaultHideBtn', 'vaultSheetView', 'vaultShowMsg', 'vaultImportCode', 'vaultImportPass', 'vaultImportBtn', 'vaultImportMsg'];
   check('VAULT UX the Biom Vault card carries every control the wiring expects',

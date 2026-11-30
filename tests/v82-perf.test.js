@@ -67,9 +67,9 @@ function check(name, cond, detail) {
 }
 
 /* ---------------- version coherence ---------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v104 shell (v104 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v105 shell (v105 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v104'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v105'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&

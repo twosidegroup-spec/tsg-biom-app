@@ -51,9 +51,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, user-visible line and chain agree at v95 data / v104 shell (v104 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v68 detector-delivery content below is unchanged)',
+check('VERSION app, shell, user-visible line and chain agree at v95 data / v105 shell (v105 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v68 detector-delivery content below is unchanged)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v104'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v105'") !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 check('MIGRATION the v68 step is a pure adoption: a v67 store opens byte-identical',
@@ -190,7 +190,7 @@ check('CSP connect-src admits blob: (the runtime fetches its files from the asse
 /* ---------- service worker ---------------------------------------- */
 check('SW the parts ride the vendor network-only rule (pathname /vendor/ — assembled bytes are always the served bytes)',
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1 &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v104'") !== -1);
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v105'") !== -1);
 
 /* ---------- frozen systems ----------------------------------------- */
 check('FREEZE the shipped bars are untouched (EDCC 0.32 / PalmNet 0.5895)',

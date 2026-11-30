@@ -81,10 +81,10 @@ function check(name, cond, extra) {
 {
   const swBuild = (swSrc.match(/const BUILD = '(v[0-9]+)';/) || [])[1] || null;
   const appBuild = (appSrc.match(/var BUILD_STAMP = '(v[0-9]+)';/) || [])[1] || null;
-  check('STAMP this release is v104 in sw.js, app.js and build.txt (the three move together)',
-    swBuild === 'v104' && appBuild === 'v104' && buildTxt.trim() === 'v104',
+  check('STAMP this release is v105 in sw.js, app.js and build.txt (the three move together)',
+    swBuild === 'v105' && appBuild === 'v105' && buildTxt.trim() === 'v105',
     'sw=' + swBuild + ' app=' + appBuild + ' txt=' + buildTxt.trim());
-  check('STAMP the cache name carries v104', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v104';") !== -1);
+  check('STAMP the cache name carries v105', swSrc.indexOf("const CACHE = 'tsg-biom-shell-v105';") !== -1);
   check('STAMP APP_DATA_VERSION stays v95 (migrations key on it)',
     appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 || /APP_DATA_VERSION = 'v95'/.test(appSrc));
 }
