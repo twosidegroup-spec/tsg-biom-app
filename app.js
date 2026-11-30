@@ -1794,9 +1794,12 @@
         try { ownIdOnPull = deps.ownBiomId ? deps.ownBiomId() : null; } catch (e) {}
         var blockedChanged = false;
         var blockedIdsChanged = false;
+        var rowById = {}; // v102: the summary by Biom ID, for the reconciliation at the tail
+        var freshTombstones = {}; // v102: IDs whose tombstone THIS pull learned as news (version > known) — reconciliation must not touch them
         for (var i = 0; i < rows.length; i++) {
           var row = rows[i];
           if (!row || !row.biomId || typeof row.version !== 'number') continue;
+          rowById[row.biomId] = row;
           /* v78: the lean summary carries the block flag both
              ways, so the app learns a block — and an unblock —
              from the pull, before any write is refused. Server
@@ -1843,6 +1846,7 @@
             else if (row.blocked !== true && blockedIds[row.biomId]) { delete blockedIds[row.biomId]; blockedIdsChanged = true; }
           }
           if (row.deleted && row.version > knownVersion(row.biomId)) {
+            freshTombstones[row.biomId] = true; // v102: learned as news by this pull — B7's delete, never a heal candidate
             tombstonedIds[row.biomId] = true;
             persistTombstones(); // v100 (Part 6a): learned tombstones persist at once
             try { await deps.applyTombstone(row.biomId); } catch (e) {}
@@ -1854,8 +1858,91 @@
         }
         if (blockedIdsChanged) persistBlockedIds();
         if (blockedChanged) deps.onStatus();
+        /* v102: with the summary applied, reconcile the local
+           banks against it — a profile whose push died is
+           re-queued here, on boot and on every later pull. */
+        await reconcileProfiles(rowById, freshTombstones);
         return state();
       }).catch(function () { return state(); });
+    }
+
+    /* v102 (Chairman's order, 2026-11-30 10:43 — his own
+       TSG-BIO-2841 never landed): a profile push that DIED is
+       re-queued by nothing above. noteProfile fires only on a
+       local bank change, and the v100/v101 rescues (the 409
+       re-emit, H2) all presuppose a push in flight. His proven
+       state was: local bank present, the server tombstone's
+       version already adopted locally (versions == the
+       tombstone's own version, from the v100 409 adoption),
+       outbox EMPTY — every boot pulled, saw the tombstone and
+       did nothing, so the profile stayed deleted server-side
+       forever. Reconciliation closes the hole: after each
+       pull, every LOCAL profile whose server state is missing,
+       tombstoned at a version this device has already adopted,
+       or live while this device holds no live version for it,
+       is re-queued ONCE through the ordinary noteProfile
+       machinery (the flush stamps baseVersion / reenrol
+       exactly as for any emit, so a tombstone revival carries
+       the same combination a fresh enrolment would).
+       The guards are the point:
+       - a profile or tombstone item for the ID is already
+         queued → skip: repeated boots and pulls add nothing
+         (idempotent), and a Delete All tombstone in flight is
+         never fought;
+       - deps.purgePending (the wiring's PendingDeletes) says
+         a Reset/purge for the ID is outstanding → skip: the
+         user's wipe always wins over a resurrection;
+       - the ID is blocked (the terminal blocked set, or this
+         device's own-account latch) → skip: a block is never
+         overridden by a heal, and the server would refuse a
+         blocked bank's push anyway;
+       - a tombstone NEWER than the version this device knows
+         is a fresh cross-device delete: the pull's own
+         applyTombstone (B7) owns it and removes the local row
+         above — reconciliation never resurrects it. The pull
+         flags those IDs (freshTombstones) as it learns them,
+         because it also ADOPTS the tombstone's version into
+         the versions map — after that adoption the fresh and
+         the long-adopted tombstone are indistinguishable by
+         version alone. Only a tombstone this pull did NOT
+         learn as news (already adopted on an earlier boot,
+         row.version <= knownVersion) can pair with a
+         surviving local bank, and that pairing is exactly
+         the dead-push state.
+       Invisible by design (the fully-automatic sync order,
+       2026-11-30 00:24): no UI, no status text, no new latch —
+       the state() shape is unchanged. Without the optional
+       loadLocalPeople dep (rigs, older wiring) reconciliation
+       is a no-op. Resolves the number of pushes re-queued. */
+    function reconcileProfiles(rowById, freshTombstones) {
+      if (!deps.loadLocalPeople) return Promise.resolve(0);
+      return Promise.resolve().then(function () { return deps.loadLocalPeople(); }).then(function (people) {
+        if (!Array.isArray(people)) return 0;
+        var queuedIds = {};
+        (queue || []).forEach(function (it) {
+          if (it && it.type !== 'scan' && it.record && it.record.biomId) queuedIds[it.record.biomId] = true;
+        });
+        var healed = 0;
+        people.forEach(function (person) {
+          if (!person || !person.id || !person.palmProfile) return;
+          var id = person.id;
+          if (queuedIds[id]) return;
+          var purging = false;
+          try { purging = !!(deps.purgePending && deps.purgePending(id)); } catch (e) {}
+          if (purging) return;
+          if (isBlocked(id)) return;
+          if (blocked && blockedBiomId === id) return;
+          var row = rowById ? rowById[id] : null;
+          var needed = false;
+          if (!row) needed = true; // missing server-side (a purged file, or a bank that never landed)
+          else if (row.deleted) needed = !(freshTombstones && freshTombstones[id]) && row.version <= knownVersion(id); // adopted tombstone only — a fresh one is B7's, above
+          else needed = !(versions && typeof versions[id] === 'number' && versions[id] > 0); // live row this device holds no live version for
+          if (!needed) return;
+          if (row && row.deleted) { tombstonedIds[id] = true; persistTombstones(); }
+          if (noteProfile(person)) { healed++; queuedIds[id] = true; }
+        });
+        return healed;
+      }).catch(function () { return 0; });
     }
 
     /* Queue one tombstone per person (the Delete All Data flow).
@@ -2307,6 +2394,14 @@
     loadTombstones: function () { return DB.getMeta('syncTombstonedIds', {}); },
     saveTombstones: function (m) { return DB.setMeta('syncTombstonedIds', m); },
     loadPerson: function (biomId) { return DB.get('people', biomId); },
+    /* v102: boot-time reconciliation (see reconcileProfiles in
+       the engine) reads every local bank, and asks the
+       pending-purge registry before reviving any of them — a
+       Reset whose server purge is still outstanding must never
+       be undone by a heal. PendingDeletes is defined below;
+       the dep runs only at pull time, long after it exists. */
+    loadLocalPeople: function () { return DB.all('people'); },
+    purgePending: function (biomId) { return PendingDeletes.has(biomId); },
     saveVersions: function (v) { return DB.setMeta('syncVersions', v); },
     /* v79: the terminal blocked set — Biom IDs this device
        knows are blocked (learned from pulls and blocked flush
@@ -8541,6 +8636,13 @@
     showWalletScan({
       title: 'Palm Scan to Enter',
       syncKind: 'verify',
+      /* v102: the entry target rides the scan context — the
+         failure sheet (walletScanFailed) attributes this
+         scan's record to the profile being entered, because
+         at entry there is no signed-in session to attribute
+         to (the v79 spoof branch found nobody, and the
+         no-diagnosis failures noted nothing at all). */
+      entryFor: { id: person.id, name: person.name },
       prompt: 'Welcome back, ' + person.name + ' — scan your registered palm to open your wallet. Only the palm registered to this profile opens it.',
       run: function () {
         return DB.all('people').then(function (people) {
@@ -8553,7 +8655,16 @@
              problem. State the real reason plainly instead —
              the same words the engine itself uses — and stop.
              No gate, bar or threshold is touched. */
-          if (!personHasMethod(fresh)) { walletScanFailed({ fail: B.palmprintProfileFailReason(fresh.palmProfile) }); return; }
+          if (!personHasMethod(fresh)) {
+            /* v102: this refusal is an entry attempt with a
+               verdict too — record it, attributed, before the
+               failure sheet (which is told via entryNoted not
+               to record it twice). No scan was judged, so no
+               scores exist to carry. */
+            Sync.noteScan({ kind: 'verify', profileName: fresh.name, biomId: fresh.id, hand: B.palmProfileHand(fresh.palmProfile), edccScore: null, palmnetScore: null, result: 'Denied — Palm Bank Unreadable' });
+            walletScanFailed({ fail: B.palmprintProfileFailReason(fresh.palmProfile), entryNoted: true });
+            return;
+          }
           return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, people, null, function () {}, walletControl).then(function (out) {
             var auth = authFromVerify(out, fresh.id);
             if (!auth.verified) { walletScanFailed(out); return; }
@@ -9138,6 +9249,21 @@
     // RECORD keeps its scores exactly as before (Sync.noteScan
     // below) — only the customer rendering changes.
     var ctx = walletScanCtx;
+    /* v102: the entry context (openEntryScan) names the
+       profile being entered. At entry there is no signed-in
+       session, so the v79 spoof attribution below found
+       nobody and the scored Denied rode anonymously — and
+       the judged failures that carry no diagnosis (spoof,
+       liveness, no-usable-palm) noted nothing at all, which
+       is why the Chairman's failed entry of 2026-11-30 10:39
+       left no server trace and could not be diagnosed. The
+       entry target is the attribution for all of them. An
+       outcome the caller already recorded (entryNoted — the
+       unreadable-bank refusal) is never recorded twice.
+       Money contexts set no entryFor and are byte-identical
+       to before. */
+    var entryFor = (ctx && ctx.entryFor) || null;
+    var entryAlreadyNoted = !!(out && out.entryNoted);
     // v56 Scan Sync: a judged scan that failed queues its record
     // too — the Chairman asked to see every scan, not only passes.
     // (No diag = no judged scan — a camera failure queues nothing.)
@@ -9151,8 +9277,13 @@
        and one scan must not write two records. The ordinary
        Denied record keeps its v53 shape untouched. */
     var spoofAttributed = false;
-    if (ctx && ctx.syncKind && out && typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
-      var meSpoof = walletSessionPerson();
+    if (!entryAlreadyNoted && ctx && ctx.syncKind && out && typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
+      /* v102: at wallet ENTRY there is no signed-in account
+         yet — the attribution falls back to the profile being
+         entered (the claimed identity the spoof was presented
+         against, on this device, exactly the v79 reasoning
+         for the signed-in account). */
+      var meSpoof = walletSessionPerson() || entryFor;
       if (meSpoof) {
         scanTimerStop('w');
         Sync.noteScan({ kind: ctx.syncKind, profileName: meSpoof.name, biomId: meSpoof.id, hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn() });
@@ -9161,8 +9292,40 @@
     }
     if (!spoofAttributed && ctx && ctx.syncKind && out && out.diag) {
       scanTimerStop('w'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
-      Sync.noteScan({ kind: ctx.syncKind, profileName: '', biomId: '', hand: out.diag.probeHand || null, edccScore: typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Denied',
+      /* v102: for the entry context the record names the
+         profile being entered and its result carries the
+         stage when the stage is not a plain score refusal —
+         the frozen record schema (B.syncScanRecord) has no
+         reason field, so result is where the reason rides.
+         The scored refusal itself stays plain 'Denied' with
+         its scores, exactly as money records carry it. */
+      var entryResult = 'Denied';
+      if (entryFor) {
+        if (out.detectorFailed) entryResult = 'Denied — Scanner Not Ready';
+        else if (out.r && typeof out.r.reason === 'string' && out.r.reason.indexOf('liveness could not be confirmed') !== -1) entryResult = 'Denied — Liveness Not Confirmed';
+      }
+      Sync.noteScan({ kind: ctx.syncKind, profileName: entryFor ? entryFor.name : '', biomId: entryFor ? entryFor.id : '', hand: out.diag.probeHand || null, edccScore: typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: typeof out.diag.neural === 'number' ? out.diag.neural : null, result: entryFor ? entryResult : 'Denied',
         crossEdccId: out.diag.crossEdccId || null, crossEdccScore: typeof out.diag.crossEdccScore === 'number' ? out.diag.crossEdccScore : null, crossNeuralId: out.diag.crossNeuralId || null, crossNeuralScore: typeof out.diag.crossNeuralScore === 'number' ? out.diag.crossNeuralScore : null });
+    }
+    /* v102: the judged entry failures that carry NO diagnosis
+       — the liveness refusals and the no-usable-palm exit
+       return no diag, so the branches above note nothing for
+       them (the spoof exit is covered by the branch above).
+       For the entry context they now note one attributed
+       record whose result carries the stage, with null scores
+       (none were produced) and the measured duration the sync
+       engine stamps. Non-judged endings — a camera error, a
+       cancel — match no stage and still queue nothing,
+       exactly as before. */
+    if (!entryAlreadyNoted && !spoofAttributed && entryFor && ctx.syncKind && out && typeof out.fail === 'string' && !out.diag) {
+      var entryStage = null;
+      if (out.detectorFailed) entryStage = 'Scanner Not Ready';
+      else if (out.fail.indexOf('Liveness check failed') === 0 || out.fail.indexOf('Liveness could not be confirmed') === 0) entryStage = 'Liveness Not Confirmed';
+      else if (out.fail.indexOf('No usable open palm') === 0) entryStage = 'No Usable Palm';
+      if (entryStage) {
+        scanTimerStop('w'); // v74: freeze first, so the record stamps the shown total
+        Sync.noteScan({ kind: ctx.syncKind, profileName: entryFor.name, biomId: entryFor.id, hand: null, edccScore: null, palmnetScore: null, result: 'Denied — ' + entryStage });
+      }
     }
     /* v69: under the verdict, the cause's own next step — and,
        when this profile's bank is thin and the cause is a
