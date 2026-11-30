@@ -50,9 +50,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, user-visible line and chain agree at v95 data / v110 shell (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, user-visible line and chain agree at v95 data / v112 shell (v111 named pin change: the shell carries the release stamp) (v112 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v110'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v112'") !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 check('MIGRATION the v69 step is a pure adoption: a v68 store opens byte-identical',
@@ -224,11 +224,11 @@ function fakeDeps(opts) {
   check('SPOOF the tracker refuses handless frames (no landmarks, no spoof evidence)',
     sliceBetween(appSrc, 'function makeSpoofTracker()', '/* Registration (v45').indexOf('if (!lm) return null;') !== -1);
   const verifySrc = sliceBetween(appSrc, 'function streamVerifyPalm(', '/* Wallet identification');
-  check('ORDER detector failure is judged before the spoof exit in the verify loop (v100 re-pin, Chairman\'s order 2026-11-30 01:20: the spoof exit now also requires a four-frame evidence base — the ordering this check pins is unchanged)',
+  check('ORDER detector failure is judged before the spoof exit in the verify loop (v100 re-pin, Chairman\'s order 2026-11-30 01:20: the spoof exit now also requires a four-frame evidence base — the ordering this check pins is unchanged) (v111 named pin change: the spoof exit line now routes through the quality gate — qTrack.fires() ? qualityOut(sp) : spoofOut(sp) — the exit\'s position and the ordering are unchanged)',
     (function () {
       const loopSrc = sliceBetween(verifySrc, 'function loop() {', 'return loop();');
       const det = loopSrc.indexOf('if (detFails >= 3)');
-      const spoof = loopSrc.indexOf('if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);');
+      const spoof = loopSrc.indexOf('if (sp.spoof && sp.framesChecked >= 4) return qTrack.fires() ? qualityOut(sp) : spoofOut(sp);');
       return det !== -1 && spoof !== -1 && det < spoof;
     })());
   check('ORDER the frame cap excludes detector-failed frames',

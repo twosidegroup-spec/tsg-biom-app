@@ -55,9 +55,9 @@ const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const swSrc = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v110 shell (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v112 shell (v111 named pin change: the shell carries the release stamp) (v112 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v110'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v112'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
@@ -136,9 +136,9 @@ check('TOPUP Strengthen / Add Angle gate on the blocked set before any camera wo
 check('SPOOF the terminal attributes a spoof verdict to the selected person (v110 named pin change: the note now also carries the spoof aggregate — spoof: out.spoof — as evidence for future liveness rulings)',
   appSrc.indexOf("result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null }") !== -1 &&
   appSrc.indexOf("out.fail.indexOf('Spoof / Screen Replay') === 0") !== -1);
-check('SPOOF the wallet attributes a spoof verdict to the signed-in account (and writes one record, not two)',
+check('SPOOF the wallet attributes a spoof verdict to the signed-in account (and writes one record, not two) (v111 named pin change: the Denied branch is additionally guarded by !qualityNoted — a quality refusal notes its own record first, the one-record rule this pin protects is unchanged)',
   appSrc.indexOf('var spoofAttributed = false;') !== -1 &&
-  appSrc.indexOf('if (!spoofAttributed && ctx && ctx.syncKind && out && out.diag)') !== -1);
+  appSrc.indexOf('if (!qualityNoted && !spoofAttributed && ctx && ctx.syncKind && out && out.diag)') !== -1);
 check('FIELDTEST the terminal records pass fieldModeOn() through to the sync note',
   appSrc.indexOf("result: verified ? 'Verified' : 'Denied', fieldTest: fieldModeOn(),") !== -1);
 check('WIRING the engine gets its blocked-set persistence deps (DB meta syncBlockedIds)',

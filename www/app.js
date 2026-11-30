@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v110';
+  var BUILD_STAMP = 'v112';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1235,6 +1235,24 @@
       Object.keys(core).forEach(function (k) { rec[k] = core[k]; });
       return rec;
     }
+    /* v111: the capture-quality summary's wire shape — the
+       same app-side-extra pattern as the spoof aggregate
+       below (the frozen record has no quality field).
+       Strictly shaped: two consistent frame counters and
+       optional palm-light readings in [0,255]; anything
+       else is dropped. It lives here, beside spoofShapeOf
+       inside the sync factory, because noteScan is its
+       only caller. The server shapes it again on arrival. */
+    function qualityShapeOf(q) {
+      if (!q || typeof q !== 'object') return null;
+      var hf = q.handFrames, jf = q.judgeableFrames;
+      if (typeof hf !== 'number' || !isFinite(hf) || hf < 0) return null;
+      if (typeof jf !== 'number' || !isFinite(jf) || jf < 0 || jf > hf) return null;
+      var out = { handFrames: Math.min(100000, Math.floor(hf)), judgeableFrames: Math.min(100000, Math.floor(jf)) };
+      if (typeof q.bestPalmMean === 'number' && isFinite(q.bestPalmMean) && q.bestPalmMean >= 0 && q.bestPalmMean <= 255) out.bestPalmMean = Math.round(q.bestPalmMean * 10) / 10;
+      if (typeof q.worstPalmMean === 'number' && isFinite(q.worstPalmMean) && q.worstPalmMean >= 0 && q.worstPalmMean <= 255) out.worstPalmMean = Math.round(q.worstPalmMean * 10) / 10;
+      return out;
+    }
     /* v110: the spoof aggregate's wire shape. The frozen
        engine record (B.syncScanRecord) has no spoof field, so
        the aggregate rides as an app-side extra stamped here —
@@ -1288,6 +1306,12 @@
          server with no signals at all. */
       var spoofWire = spoofShapeOf(fields && fields.spoof);
       if (spoofWire) rec.spoof = spoofWire;
+      /* v111: a quality refusal's capture-quality summary rides
+         its record the same way — shaped here, shaped again on
+         the server; the field light evidence (how dark the palm
+         actually was) is what the next diagnosis runs on. */
+      var qualityWire = qualityShapeOf(fields && fields.quality);
+      if (qualityWire) rec.quality = qualityWire;
       ensureLoaded().then(function () {
         queue.push({ type: 'scan', record: rec });
         persist();
@@ -4447,6 +4471,13 @@
           var adv = {};
           if (caps.focusMode && caps.focusMode.indexOf('continuous') !== -1) adv.focusMode = 'continuous';
           if (caps.exposureMode && caps.exposureMode.indexOf('continuous') !== -1) adv.exposureMode = 'continuous';
+          /* v111: continuous white balance joins the v48 hints —
+             under mixed room light (a warm tube, a cool window) a
+             locked white balance can leave the palm's tones
+             shifted for the whole scan; continuous lets the track
+             settle on the scene. Same capability gate as every
+             key here: unsupported is skipped silently. */
+          if (caps.whiteBalanceMode && caps.whiteBalanceMode.indexOf('continuous') !== -1) adv.whiteBalanceMode = 'continuous';
           if (caps.pointsOfInterest) adv.pointsOfInterest = [{ x: 0.5, y: 0.5 }];
           if (!Object.keys(adv).length) return Promise.resolve();
           return track.applyConstraints({ advanced: [adv] }).catch(function () {});
@@ -5160,6 +5191,7 @@
     if (canvas.width !== gw) canvas.width = gw; // v77: no backing-store realloc when the size is unchanged
     if (canvas.height !== gh) canvas.height = gh;
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    forgetConditionedCanvas(canvas); // v111: a fresh grab into the reused canvas — the next analysis may condition it again
     return canvas;
   }
 
@@ -6071,6 +6103,211 @@
     return null;
   }
 
+  /* ================= v111: low-light capture conditioning + quality ====
+     The Chairman's field report, 2026-12-01: on his phone, entry
+     scanning only succeeds when very bright light falls directly on
+     the palm. In ordinary room light the same genuine palm first
+     reads "Palm didn't match", then draws SPOOF verdicts — and with
+     his room's tube light in front of him the light lands on the
+     BACK of his hand while the palm faces the camera in shadow.
+     A payment/loyalty product cannot demand perfect light.
+
+     Two app-layer answers live here (the engine is untouched; no
+     bar, threshold or liveness rule moves):
+
+     1. CONDITIONING. Every analysed frame passes through
+        conditionAnalysisCanvas (called at the top of
+        analysePalmFrame — the one funnel enrol, verify, identify,
+        top-up and the merchant terminal all share) BEFORE the
+        landmark detector, the ROI warp, PalmNet and the spoof
+        sampler see it. A frame whose mean luma already reads as
+        usable light is returned byte-identical, so a bank enrolled
+        in good light keeps matching exactly as before. A dark
+        frame gets one deterministic gamma lift aimed at a fixed
+        target mean — the same curve on every path, every device,
+        every run. The lift engages on the FRAME mean, so it is
+        the uniformly dark capture it rescues; a BACKLIT frame
+        (bright surround, shadowed palm) already reads bright as
+        a whole and gets no lift — that failure is answered by
+        the quality gate below and the screen-as-light surface,
+        not by this lift. The lift is a pure per-pixel LUT: no
+        history, no adaptation, no state between frames, so enrol
+        and verify can never drift apart.
+
+     2. QUALITY. roiQualityOf reads the warped palm ROI itself —
+        the exact pixels the matchers judge — and reports its mean
+        luma and contrast. When conditioning lifted the frame, the
+        ROI measured is the one warped from the RAW snapshot the
+        conditioning kept: quality is a fact about the capture the
+        sensor made, not about the lift applied afterwards. A frame is JUDGEABLE only when both
+        clear the floors below: below them the capture carries no
+        readable print, and any verdict read from it (a non-match
+        against a bank it could not express, a spoof conviction
+        from signals measured on noise) would be a guess dressed
+        as a judgement. The scan streams count judgeable frames;
+        a scan in which NO hand frame was judgeable ends as an
+        honest quality refusal (see streamVerifyPalm), never as a
+        non-match and never as a spoof. The floors were set from
+        the v111 rig's measured failure curve
+        (~/workspace/tsg-biom-team/low-light-v111/RESULTS.md):
+        genuine palms keep verifying well above them, and the
+        captures below them are the ones whose scores collapse
+        into the noise on every matcher. */
+  var COND_APPLY_BELOW = 112;   // frame mean luma: conditioning engages only below this
+  var COND_TARGET_MEAN = 118;   // the mean the gamma lift aims at
+  var COND_MIN_GAMMA = 0.45;    // the strongest lift allowed
+  var QUALITY_PALM_DARK = 40;   // ROI mean luma floor for a judgeable frame
+  var QUALITY_PALM_FLAT = 7;    // ROI luma std floor for a judgeable frame
+
+  function frameMeanLuma(data, w, h) {
+    var n = w * h, sum = 0, cnt = 0, i, p;
+    for (i = 0; i < n; i += 4) {
+      p = i * 4;
+      sum += 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+      cnt++;
+    }
+    return cnt ? sum / cnt : 0;
+  }
+  /* The deterministic lift itself, over an ImageData pixel array.
+     Returns what it did; `applied:false` means the pixels are
+     byte-identical to the input. */
+  function conditionImageData(data, w, h) {
+    var mean = frameMeanLuma(data, w, h);
+    if (!(mean > 3) || mean >= COND_APPLY_BELOW) {
+      return { applied: false, meanBefore: Math.round(mean * 10) / 10, meanAfter: Math.round(mean * 10) / 10, gamma: 1 };
+    }
+    var gamma = Math.log(COND_TARGET_MEAN / 255) / Math.log(mean / 255);
+    if (!(gamma > 0) || !isFinite(gamma)) gamma = 1;
+    gamma = Math.max(COND_MIN_GAMMA, Math.min(1, gamma));
+    if (gamma >= 0.999) {
+      return { applied: false, meanBefore: Math.round(mean * 10) / 10, meanAfter: Math.round(mean * 10) / 10, gamma: 1 };
+    }
+    var lut = new Uint8Array(256), v;
+    for (v = 0; v < 256; v++) lut[v] = Math.round(255 * Math.pow(v / 255, gamma));
+    for (var i = 0; i < data.length; i += 4) {
+      data[i] = lut[data[i]];
+      data[i + 1] = lut[data[i + 1]];
+      data[i + 2] = lut[data[i + 2]];
+    }
+    var after = frameMeanLuma(data, w, h);
+    return { applied: true, meanBefore: Math.round(mean * 10) / 10, meanAfter: Math.round(after * 10) / 10, gamma: Math.round(gamma * 1000) / 1000 };
+  }
+  /* A canvas is conditioned at most once per grab: the verify and
+     identify loops reuse ONE canvas across frames and redraw it on
+     every grab, so the grab functions clear the mark as they draw
+     (grabVideoFrameInto); enrolment's per-frame canvases are fresh
+     objects and never carry the mark. The mark is what makes the
+     lift exact rather than approximate — a frame already lifted
+     toward the target mean is never lifted a second time. */
+  var conditionedCanvases = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+  function forgetConditionedCanvas(canvas) {
+    if (conditionedCanvases && canvas) { try { conditionedCanvases.delete(canvas); } catch (e) {} }
+  }
+  function conditionAnalysisCanvas(canvas) {
+    if (!canvas || !canvas.width || !canvas.height) return null;
+    if (conditionedCanvases) {
+      if (conditionedCanvases.has(canvas)) return null;
+      conditionedCanvases.add(canvas);
+    }
+    try {
+      var ctx = canvas.getContext('2d');
+      var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      var res = conditionImageData(img.data, canvas.width, canvas.height);
+      if (res.applied) {
+        /* Keep the raw pixels: capture quality is judged on what
+           the sensor actually captured (see analysePalmFrame),
+           never on the lifted image — a gamma lift makes a dark
+           palm READ bright without adding information, and the
+           quality gate must not be fooled by its own lift. */
+        var snap = document.createElement('canvas');
+        snap.width = canvas.width; snap.height = canvas.height;
+        snap.getContext('2d').drawImage(canvas, 0, 0);
+        res.snapshot = snap;
+        ctx.putImageData(img, 0, 0);
+      }
+      return res;
+    } catch (e) { return null; }
+  }
+  /* The palm ROI's own light: mean luma + contrast (std) over the
+     96x96 warped patch — the exact pixels both matchers read. */
+  function roiQualityOf(roi) {
+    if (!roi || !roi.length) return null;
+    var n = roi.length, sum = 0, i;
+    for (i = 0; i < n; i++) sum += roi[i];
+    var mean = sum / n, sq = 0, d;
+    for (i = 0; i < n; i++) { d = roi[i] - mean; sq += d * d; }
+    return { palmMean: Math.round(mean * 10) / 10, palmStd: Math.round(Math.sqrt(sq / n) * 10) / 10 };
+  }
+  function frameJudgeable(q) {
+    return !!q && q.palmMean >= QUALITY_PALM_DARK && q.palmStd >= QUALITY_PALM_FLAT;
+  }
+  /* A scan's quality tracker. The scan streams note every frame
+     result through it; it counts only OPEN-palm attempts (frames
+     whose openness reached the live bar — the frames the matchers
+     were actually offered), so a fist or a positioning frame can
+     never make a scan "too dark", and a frame counts judgeable
+     only when its ROI clears both floors. The gate FIRES when at
+     least four open-palm frames were read and not one of them was
+     judgeable: at that point the capture — not the palm — is what
+     failed, and the honest outcome is a quality refusal. */
+  function makeQualityTracker() {
+    var hand = 0, judgeable = 0, bestMean = null, worstMean = null;
+    var frames = 0, darkFrames = 0;
+    return {
+      note: function (r) {
+        if (!r) return;
+        /* Every analysed frame's RAW mean luma counts toward
+           the dark-void evidence below — including frames the
+           detector could not find a hand on at all. */
+        if (typeof r.frameMean === 'number') {
+          frames++;
+          if (r.frameMean < QUALITY_PALM_DARK) darkFrames++;
+        }
+        if (typeof r.openness !== 'number' || r.openness < B.PALM_LIVE_OPEN_MIN) return;
+        hand++;
+        var q = r.quality || null;
+        if (!q) return;
+        if (bestMean === null || q.palmMean > bestMean) bestMean = q.palmMean;
+        if (worstMean === null || q.palmMean < worstMean) worstMean = q.palmMean;
+        if (frameJudgeable(q)) judgeable++;
+      },
+      state: function () { return { hand: hand, judgeable: judgeable, bestMean: bestMean, worstMean: worstMean }; },
+      fires: function () { return hand >= 4 && judgeable === 0; },
+      /* The dark void: at least four frames analysed, not one
+         open-palm frame among them, and EVERY frame's raw mean
+         in the too-dark band. At the deepest grades the
+         landmark detector itself stops finding the hand (the
+         v111 curve: personA-L6 keeps 18/30 raw, 0/30 once the
+         lift amplifies the noise; L7 loses it entirely) — a
+         scan that read only darkness still owes the honest
+         answer, and "too dark to judge" is that answer. A
+         merely handless scan in ordinary light (frames bright)
+         never qualifies: its frames are not dark. */
+      darkNoHand: function () { return frames >= 4 && hand === 0 && darkFrames === frames; }
+    };
+  }
+  /* A scan's quality summary, carried on quality-refusal outcomes
+     and shaped onto their scan records: how many hand frames were
+     read, how many were judgeable, and the best palm light seen.
+     Strictly shaped here and again in noteScan. */
+  function qualitySummaryOf(qs) {
+    if (!qs) return null;
+    return {
+      handFrames: qs.hand | 0,
+      judgeableFrames: qs.judgeable | 0,
+      bestPalmMean: typeof qs.bestMean === 'number' ? Math.round(qs.bestMean * 10) / 10 : null,
+      worstPalmMean: typeof qs.worstMean === 'number' ? Math.round(qs.worstMean * 10) / 10 : null
+    };
+  }
+  /* The quality refusal's own words — the ONLY verdict a
+     too-poor capture can produce. It states what happened (the
+     light on the palm was too low to read), what was NOT done
+     (no verdict was taken — the palm was neither matched nor
+     convicted), and the one action that fixes it. It never
+     claims a non-match and never mentions screens or spoofs:
+     the capture, not the palm, is what failed. */
+  var QUALITY_FAIL_MSG = 'Too dark to judge this scan — the light on your palm was too low to read it, so no verdict was taken from these frames. Nothing was verified. Turn your palm toward the light, or move into brighter light, and scan again.';
+
   /* One streamed frame, analysed: landmarks, openness, EDCC codes
      (aligned + mirror), texture/sharpness, and the palm pose used by
      passive liveness. Same frame-result shape the clip pipeline used.
@@ -6087,6 +6324,13 @@
     // inference, encMs = ROI warp + base EDCC encodes) so the scan
     // diagnostics can report the phone's own per-frame stage costs
     // instead of one opaque total.
+    // v111: capture conditioning first — when the frame is dark
+    // enough to need the lift, the lift is part of what every
+    // stage below sees, the landmark detector included. When a
+    // lift was applied, condRes carries a snapshot of the raw
+    // pixels: this frame's capture quality (below) is judged on
+    // that raw capture, never on the lift.
+    var condRes = conditionAnalysisCanvas(frame);
     var tLm = performance.now();
     return PalmProc.landmarks(frame).then(function (lm) {
       var lmMs = performance.now() - tLm;
@@ -6094,7 +6338,7 @@
       // (vs ran and found nothing) rides the frame result; the
       // scan streams count their own consecutive failures.
       var detFailed = PalmProc.lastCallFailed();
-      if (!lm) return { openness: null, descriptor: null, code: null, codeM: null, roi: null, sharpness: 0, texture: null, spread: null, tilt: null, pose: null, framing: null, lm: null, hand: null, mpHand: null, frameComplete: false, frameIssue: null, lmMs: lmMs, encMs: 0, detFailed: detFailed };
+      if (!lm) return { openness: null, descriptor: null, code: null, codeM: null, roi: null, sharpness: 0, texture: null, spread: null, tilt: null, pose: null, framing: null, lm: null, hand: null, mpHand: null, frameComplete: false, frameIssue: null, lmMs: lmMs, encMs: 0, detFailed: detFailed, quality: null, frameMean: condRes ? condRes.meanBefore : null };
       var facing = liveFacingMode();
       var hand = B.palmAnatomicalHand(lm, facing);
       // v53: the full-hand completeness judgement for this frame
@@ -6122,7 +6366,22 @@
       var tEnc = performance.now();
       var codes = (typeof openness === 'number' && openness >= B.PALM_LIVE_OPEN_MIN) ? palmCodesFromFrame(frame, lm) : null;
       var encMs = performance.now() - tEnc;
-      return { openness: openness, descriptor: descriptor, code: codes ? codes.code : null, codeM: codes ? codes.codeM : null, roi: codes ? codes.roi : null, sharpness: meas.sharpness, texture: meas.texture, spread: B.palmSpread(lm), tilt: B.palmTilt(lm), pose: B.palmFramePose(lm), framing: B.palmFramingHint(lm), lm: lm, hand: hand, mpHand: mpHand, frameComplete: comp ? comp.complete : false, frameIssue: comp ? comp.issue : null, lmMs: lmMs, encMs: encMs, detFailed: detFailed };
+      /* v111: this frame's capture quality — the palm ROI's own
+         light, read from the RAW capture (the conditioning
+         snapshot's warp of the same landmarks) whenever a lift
+         was applied, else from the very ROI the matchers read.
+         The scan streams' quality trackers consume it; no
+         matcher, gate or bar reads it. */
+      var quality = null;
+      if (codes && codes.roi) {
+        var qRoi = codes.roi;
+        if (condRes && condRes.snapshot) {
+          var rawCodes = palmCodesFromFrame(condRes.snapshot, lm);
+          if (rawCodes && rawCodes.roi) qRoi = rawCodes.roi;
+        }
+        quality = roiQualityOf(qRoi);
+      }
+      return { openness: openness, descriptor: descriptor, code: codes ? codes.code : null, codeM: codes ? codes.codeM : null, roi: codes ? codes.roi : null, sharpness: meas.sharpness, texture: meas.texture, spread: B.palmSpread(lm), tilt: B.palmTilt(lm), pose: B.palmFramePose(lm), framing: B.palmFramingHint(lm), lm: lm, hand: hand, mpHand: mpHand, frameComplete: comp ? comp.complete : false, frameIssue: comp ? comp.issue : null, lmMs: lmMs, encMs: encMs, detFailed: detFailed, quality: quality, frameMean: condRes ? condRes.meanBefore : null };
     });
   }
 
@@ -6203,12 +6462,27 @@
      guided captures. The streams' promises always
      settle, so the class is added at stream start and removed
      on settlement, on every exit path. */
-  function markScanLive() { try { document.body.classList.add('scan-live'); } catch (e) {} }
-  function clearScanLive() { try { document.body.classList.remove('scan-live'); } catch (e) {} }
+  function markScanLive() {
+    try {
+      document.body.classList.add('scan-live');
+      /* v111 (screen-as-light): while a FRONT camera is the live
+         one, the scan surface itself becomes a light source —
+         body.scan-light raises the bright frame around the
+         preview (styles.css), putting screen light on a palm
+         held at scanning distance. The facing is read from the
+         live track, never assumed: a back camera gets no ring
+         (its scene is lit by the room, and the manual flash
+         toggle remains the back camera's light). Where the
+         platform exposes no facing, no ring is raised. */
+      if (liveFacingMode() === 'user') document.body.classList.add('scan-light');
+    } catch (e) {}
+  }
+  function clearScanLive() { try { document.body.classList.remove('scan-live'); document.body.classList.remove('scan-light'); } catch (e) {} }
   function streamEnrolPalm(video, statusEl, sequence, swapCamera, control) {
     markScanLive();
     var t0 = Date.now();
     var tracker = makeSpoofTracker();
+    var qTrack = makeQualityTracker(); // v111: this capture's quality evidence (see the v111 block)
     var deadline = t0 + 180000;
     // v67: no 'swapped' state exists — the camera never swaps.
     var seenHand = false;
@@ -6306,6 +6580,7 @@
         return analysePalmFrame(frame).then(function (r) {
           watchFrames++;
           if (r.detFailed) detFails++; else detFails = 0;
+          qTrack.note(r); // v111
           if (watchFrames % 2 === 1) tracker.add(frame, r.lm);
           if (tracker.state().spoof) return 'spoof';
           var hasHand = typeof r.openness === 'number';
@@ -6414,6 +6689,7 @@
           if (!statusSet) { statusSet = true; if (statusEl) statusEl.textContent = 'Palm found — capturing and analysing, hold steady...'; }
           return analysePalmFrame(frame).then(function (r) {
             if (i % 2 === 0) tracker.add(frame, r.lm);
+            qTrack.note(r); // v111
             results.push(r);
             /* v97 (enrolment speed, Chairman's 13 s report,
                2026-11-29): the frame's PalmNet embedding starts
@@ -6487,6 +6763,14 @@
     function out(extra) {
       var sp = tracker.state();
       var base = { results: [], burst: null, spoof: sp, lightTag: sp.lightTag, elapsedMs: Date.now() - t0 };
+      /* v111: a spoof conviction built entirely on frames too
+         dark to judge is a capture failure — the result carries
+         the quality refusal and the callers render and record
+         it as one (the aggregate still rides as evidence). */
+      if (sp && sp.spoof && qTrack.fires()) {
+        base.qualityRefusal = true;
+        base.quality = qualitySummaryOf(qTrack.state());
+      }
       if (extra) Object.keys(extra).forEach(function (k) { base[k] = extra[k]; });
       return base;
     }
@@ -6570,6 +6854,7 @@
     markScanLive(); // v98: body.scan-live for the stream's span (see streamEnrolPalm)
     var t0 = Date.now();
     var tracker = makeSpoofTracker();
+    var qTrack = makeQualityTracker(); // v111: this scan's capture-quality evidence (see the v111 block)
     var frames = [];
     var poses = [];
     // Per-frame spoof verdicts, kept in lockstep with frames[] —
@@ -6904,6 +7189,22 @@
         });
       });
     }
+    /* v111: the quality refusal — the exit a capture too poor
+       to judge takes instead of a verdict. It is reachable ONLY
+       from this stream's failure exits (a latched win is never
+       routed here) and only when the quality tracker read at
+       least four open-palm frames and not one of them was
+       judgeable: at that point any verdict — a non-match read
+       against a print the capture could not express, a spoof
+       conviction from signals measured on noise — would be a
+       guess dressed as a judgement. A spoof aggregate that
+       helped end the scan rides the outcome as evidence (the
+       callers' records carry it), never as the verdict. */
+    function qualityOut(sp, diagIn) {
+      fieldRec(null, null, 'fail', 'rejected', tracker.state().lightTag, { probeHand: scanHand(), profileHand: profileHand });
+      Snd.buzz();
+      return finish({ fail: QUALITY_FAIL_MSG, qualityRefusal: true, quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 });
+    }
     function spoofOut(sp) {
       logVerification(person, 'palm', 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), 'Spoof / Screen Replay Detected');
       fieldRec(null, null, 'fail', 'rejected', sp.lightTag, { probeHand: scanHand(), profileHand: profileHand });
@@ -6984,10 +7285,10 @@
       // with fewer than four examined frames is judged on its
       // match/liveness evidence, never convicted as a spoof on
       // a two-frame base.
-      if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);
+      if (sp.spoof && sp.framesChecked >= 4) return qTrack.fires() ? qualityOut(sp) : spoofOut(sp); // v111: unjudgeable captures refuse on quality, aggregate carried as evidence
       var lv = B.passiveLivenessCheck(poses);
       var liveRois = B.selectPalmprintLiveRois(frames);
-      if (!liveRois) { fieldRec(null, null, lv.pass ? 'pass' : 'fail', 'rejected', sp.lightTag, { probeHand: scanHand(), profileHand: profileHand }); return finish({ fail: 'No usable open palm with readable print detail found in the scan. Nothing was verified. Show one open palm to the camera, fingers spread, in good light, and run the scan again. (' + analysed + ' frames scanned, ' + coded + ' produced a readable palm code.' + (lastHint ? ' Last guidance shown: ' + lastHint : '') + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')' }); }
+      if (!liveRois) { if (qTrack.fires() || qTrack.darkNoHand()) return qualityOut(null); fieldRec(null, null, lv.pass ? 'pass' : 'fail', 'rejected', sp.lightTag, { probeHand: scanHand(), profileHand: profileHand }); return finish({ fail: 'No usable open palm with readable print detail found in the scan. Nothing was verified. Show one open palm to the camera, fingers spread, in good light, and run the scan again. (' + analysed + ' frames scanned, ' + coded + ' produced a readable palm code.' + (lastHint ? ' Last guidance shown: ' + lastHint : '') + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')' }); }
       // v51: the collected-set judgement is judged under the
       // scan's consensus hand — the EDCC call carries it into the
       // gate, and a gated profile is never embedded by PalmNet
@@ -7076,6 +7377,13 @@
                 if (nImpTop) { rejDiag.crossNeuralId = nImpTop.id; rejDiag.crossNeuralScore = nImpTop.score; }
               }
               var measured = 'Palmprint similarity ' + (typeof fused.similarity === 'number' ? fused.similarity.toFixed(3) : 'n/a') + ' (threshold ' + B.PALMPRINT_THRESHOLD + ', 1-snap packed match: ' + liveRois.length + ' live frames\' bit-packed templates scored by the 5-shift popcount matcher against ' + person.palmProfile.codes.length + ' enrolled packed templates), passive liveness ' + lv.verdict + ', Show & Pay streaming scan.' + neuralMeasuredStr(fused) + handEvidenceStr(probeHand) + ' Scan latency: ' + (Date.now() - t0) + ' ms.' + shiftLogStr(fused) + ' Diagnostics: ' + analysed + ' frames scanned, ' + coded + ' with a readable code, best single-frame score ' + (matchState.best !== null ? matchState.best.toFixed(3) : 'n/a') + (bestNeural !== null ? ', best PalmNet cosine ' + bestNeural.toFixed(3) : '') + '.' + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr();
+              /* v111: a scored non-match read from frames none of
+                 which were judgeable is not a judgement of the
+                 palm — it ends as a quality refusal, the scores
+                 still riding the record through the diag. The
+                 liveness-denied case above (fused.verified) is a
+                 judgement and is never routed here. */
+              if (!fused.verified && qTrack.fires()) return qualityOut(null, rejDiag);
               return finish({ r: out, measured: measured, latencyMs: Date.now() - t0, diag: rejDiag });
             });
           }
@@ -7182,6 +7490,7 @@
           // precisely the frames that could verify.
           var sample = r.frameComplete === true ? tracker.add(frame, r.lm) : spoofSample(frame, r.lm);
           frames.push(r);
+          qTrack.note(r); // v111: this frame's capture quality joins the scan's evidence
           frameSpoof.push(sample ? !!sample.spoof : null);
           var myIdx = frames.length - 1;
           if (typeof r.openness === 'number') lastHint = r.framing || null;
@@ -7191,7 +7500,14 @@
           // pill from the rest. Guidance only; no gate reads these.
           lastOpen = typeof r.openness === 'number' ? r.openness : null;
           lastSharp = typeof r.sharpness === 'number' ? r.sharpness : null;
-          lastSampleB = sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null;
+          /* v111: the guidance light reading is the RAW frame
+             mean (r.frameMean), not the spoof sample's — the
+             sample is taken from the conditioned frame, whose
+             lifted mean would report a dark room as good light
+             (the rig's L6 card showed exactly that). Guidance
+             only: the spoof tracker's own lightTag still reads
+             its samples, untouched. */
+          lastSampleB = typeof r.frameMean === 'number' ? r.frameMean : (sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null);
           lastGlare = sample && typeof sample.glare === 'number' ? sample.glare : null;
           if (control && control.onFrame) {
             try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
@@ -7286,7 +7602,11 @@
          honoured while the base builds; a screen replay flags
          essentially every frame and still convicts on the
          fourth examined frame. */
-      if (sp.spoof && sp.framesChecked >= 4) return spoofOut(sp);
+      /* v111: a conviction built entirely on frames too dark to
+         judge is a capture failure, not a spoof verdict — the
+         quality gate intercepts it (the aggregate still rides
+         the outcome as evidence). */
+      if (sp.spoof && sp.framesChecked >= 4) return qTrack.fires() ? qualityOut(sp) : spoofOut(sp);
       var lv = B.passiveLivenessCheck(poses);
       // A match may not be honoured until the spoof gate has examined
       // at least three frames. A 1-snap match can complete inside
@@ -7418,6 +7738,7 @@
       return Promise.resolve({ fail: 'No palm is registered on this device yet — register a palm first. Registration issues the Biom ID and creates the wallet.' });
     }
     var tracker = makeSpoofTracker();
+    var qTrack = makeQualityTracker(); // v111: this scan's capture-quality evidence (see the v111 block)
     var frames = [];
     var poses = [];
     var frameSpoof = [];
@@ -7547,6 +7868,20 @@
       return ' ' + PalmNet.statusNote();
     }
 
+    /* v111: the quality refusal — as in the verify stream, a
+       capture too poor to judge (four or more open-palm frames
+       read, not one judgeable) ends here instead of as a
+       verdict. This stream notes its own spoof records, so the
+       refusal notes its own too — as 'Denied — Poor Light',
+       carrying the quality summary and any spoof aggregate as
+       evidence. The outcome is marked qualityNoted so the
+       caller's failure rendering does not note it twice. */
+    function qualityOut(sp, diagIn) {
+      scanTimerStop('w'); // v74 (Seat 1 fix): freeze at the verdict determination, before the record stamps
+      Sync.noteScan({ kind: 'identify', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null });
+      Snd.buzz();
+      return { fail: QUALITY_FAIL_MSG, qualityRefusal: true, qualityNoted: true, quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 };
+    }
     function spoofOut(sp) {
       DB.put('logs', { ts: Date.now(), personId: '', personName: '(wallet scan)', store: '', method: 'palm', measured: 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
       scanTimerStop('w'); // v74 (Seat 1 fix): freeze at the verdict determination, before the record stamps
@@ -7578,10 +7913,11 @@
     }
     function finalOut(timedOut) {
       var sp = tracker.state();
-      if (sp.spoof) return spoofOut(sp);
+      if (sp.spoof) return qTrack.fires() ? qualityOut(sp) : spoofOut(sp); // v111: unjudgeable captures refuse on quality, aggregate carried as evidence
       var lv = B.passiveLivenessCheck(poses);
       var liveRois = B.selectPalmprintLiveRois(frames);
       if (!liveRois) {
+        if (qTrack.fires() || qTrack.darkNoHand()) return qualityOut(null);
         return { fail: 'No usable open palm with readable print detail found in the scan. Nothing was verified. Show one open palm to the camera, fingers spread, in good light, and run the scan again. (' + analysed + ' frames scanned, ' + coded + ' produced a readable palm code.' + (lastHint ? ' Last guidance shown: ' + lastHint : '') + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')' };
       }
       // v51: the collected-set judgement runs under the scan's
@@ -7644,7 +7980,7 @@
           // hand evidence, so the panel and this record agree.
           var bestNeuralAny = null, bestNeuralPerson = null;
           fusedList.forEach(function (ro, i) { if (ro && typeof ro.neuralScore === 'number' && (bestNeuralAny === null || ro.neuralScore > bestNeuralAny)) { bestNeuralAny = ro.neuralScore; bestNeuralPerson = candidates[i]; } });
-          return { fail: 'This palm did not match any registered palm on this device, so nothing was opened and no one was identified. (' + analysed + ' frames scanned, ' + coded + ' with a readable code, best score ' + (best && typeof best.similarity === 'number' ? best.similarity.toFixed(3) : 'n/a') + ' against any enrolled palm.' + neuralMeasuredStrId(best) + handNote + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')',
+          var nomatchOut = { fail: 'This palm did not match any registered palm on this device, so nothing was opened and no one was identified. (' + analysed + ' frames scanned, ' + coded + ' with a readable code, best score ' + (best && typeof best.similarity === 'number' ? best.similarity.toFixed(3) : 'n/a') + ' against any enrolled palm.' + neuralMeasuredStrId(best) + handNote + (timedOut ? ' No match was found within the ' + Math.round(B.SCAN_TIME_BUDGET_MS / 1000) + '-second scan limit.' : '') + ' ' + diagStr() + ')',
             /* v80 (Gap 1): the per-system argmax rides the
                diagnosis as cross-match evidence — in a 1:N scan
                every candidate is an "other" identity, so the
@@ -7656,6 +7992,12 @@
             diag: { edcc: best && typeof best.similarity === 'number' ? best.similarity : null, neural: bestNeuralAny, probeHand: probeHand, profileHand: null, handGate: excludedCount > 0, excludedCount: excludedCount,
               crossEdccId: bestPerson ? bestPerson.id : null, crossEdccScore: best && typeof best.similarity === 'number' ? best.similarity : null,
               crossNeuralId: bestNeuralPerson ? bestNeuralPerson.id : null, crossNeuralScore: bestNeuralAny } };
+          /* v111: a non-match read from frames none of which
+             were judgeable is a capture failure, not a judgement
+             of the palm — it ends as a quality refusal, the
+             scores still riding the record through the diag. */
+          if (qTrack.fires()) return qualityOut(null, nomatchOut.diag);
+          return nomatchOut;
         }
       });
     }
@@ -7715,6 +8057,7 @@
           stLm += r.lmMs || 0; stEnc += r.encMs || 0;
           var sample = tracker.add(frame, r.lm);
           frames.push(r);
+          qTrack.note(r); // v111: this frame's capture quality joins the scan's evidence
           frameSpoof.push(sample ? !!sample.spoof : null);
           var myIdx = frames.length - 1;
           if (typeof r.openness === 'number') lastHint = r.framing || null;
@@ -7724,7 +8067,14 @@
           // pill from the rest. Guidance only; no gate reads these.
           lastOpen = typeof r.openness === 'number' ? r.openness : null;
           lastSharp = typeof r.sharpness === 'number' ? r.sharpness : null;
-          lastSampleB = sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null;
+          /* v111: the guidance light reading is the RAW frame
+             mean (r.frameMean), not the spoof sample's — the
+             sample is taken from the conditioned frame, whose
+             lifted mean would report a dark room as good light
+             (the rig's L6 card showed exactly that). Guidance
+             only: the spoof tracker's own lightTag still reads
+             its samples, untouched. */
+          lastSampleB = typeof r.frameMean === 'number' ? r.frameMean : (sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null);
           lastGlare = sample && typeof sample.glare === 'number' ? sample.glare : null;
           if (control && control.onFrame) {
             try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
@@ -7787,7 +8137,7 @@
         return { fail: DETECTOR_FAIL_MSG + ' Nothing was identified.', detectorFailed: true };
       }
       var sp = tracker.state();
-      if (sp.spoof) return spoofOut(sp);
+      if (sp.spoof) return qTrack.fires() ? qualityOut(sp) : spoofOut(sp); // v111: unjudgeable captures refuse on quality, aggregate carried as evidence
       // v49: a strict margin failure ends the money scan at once
       // — the palm matched the plain bars but ambiguously, and
       // no later frame can un-ambiguate an authorisation.
@@ -8472,6 +8822,17 @@
       scanTimerStop('e'); // v74: the capture outcome is known — freeze the capture time (banking continues below)
       setSurfacePill('e', 'Ready');
       if (res.stopped) { $('palmCapture').disabled = false; $('palmStatus').textContent = 'Capture stopped.'; settleCaptureReload(); return; }
+      if (res.qualityRefusal) {
+        /* v111: the capture was too dark to judge — recorded as
+           a quality refusal (the spoof aggregate rides as
+           evidence), never as a spoof conviction. */
+        Sync.noteScan({ kind: 'enrol', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
+        $('palmMsg').innerHTML = '<div class="error">' + esc(QUALITY_FAIL_MSG) + ' Nothing was stored.</div>';
+        $('palmCapture').disabled = false;
+        Snd.buzz();
+        settleCaptureReload();
+        return;
+      }
       if (res.spoof && res.spoof.spoof) {
         DB.put('logs', { ts: Date.now(), personId: '', personName: '(enrolment attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
         Sync.noteScan({ kind: 'enrol', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(res.spoof) });
@@ -9275,6 +9636,13 @@
              and never count). Pre-v79 the terminal queued
              nothing for a failed scan, so a spoof at the till
              left no server trace at all. */
+          /* v111: a quality refusal at the till notes the same
+             'Denied — Poor Light' record as everywhere else —
+             the capture was too dark to judge, so it is neither
+             a spoof conviction nor a scored denial. */
+          if (out.qualityRefusal) {
+            Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
+          }
           if (typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
             Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null });
           }
@@ -10089,6 +10457,7 @@
   }
   function createScanGuidance() {
     var LINES = {
+      'poor-light': 'Turn the palm itself toward the light — light falling on the back of the hand does not light the palm.',
       'detector': 'Wait a few seconds, then tap Scan again — the detector loads once and then stays ready.',
       'spoof': 'Use the real hand itself, live in front of the camera — not a photo, a screen or a recording of it.',
       'liveness-static': 'Hold your real hand live in front of the camera and let it settle naturally — a tiny natural movement is expected.',
@@ -10102,6 +10471,12 @@
     };
     function causeOf(out) {
       if (!out || typeof out !== 'object') return 'generic';
+      /* v111: a quality refusal is its own cause, checked FIRST —
+         it can carry a scored diag (the nomatch intercept keeps
+         the scores on the record), and the diag rule below would
+         otherwise rewrite its headline into the unauthorized
+         wording, claiming a judgement that was never taken. */
+      if (out.qualityRefusal) return 'poor-light';
       if (out.detectorFailed) return 'detector';
       var fail = typeof out.fail === 'string' ? out.fail : '';
       if (fail.indexOf('Spoof / Screen Replay') === 0) return 'spoof';
@@ -10226,6 +10601,21 @@
        scan: the attributed record is strictly more informative,
        and one scan must not write two records. The ordinary
        Denied record keeps its v53 shape untouched. */
+    /* v111: a quality refusal notes its own record — result
+       'Denied — Poor Light', carrying the quality summary, any
+       spoof aggregate as evidence, and the scores when the exit
+       produced them. It replaces the Denied record below for
+       this scan (one scan, one record), exactly as the v79
+       spoof attribution replaces it for spoofs. An outcome a
+       stream already noted itself (the identify stream's
+       qualityOut) is never noted twice. */
+    var qualityNoted = false;
+    if (!entryAlreadyNoted && !(out && out.qualityNoted) && ctx && ctx.syncKind && out && out.qualityRefusal) {
+      var meQuality = walletSessionPerson() || entryFor;
+      scanTimerStop('w');
+      Sync.noteScan({ kind: ctx.syncKind, profileName: meQuality ? meQuality.name : '', biomId: meQuality ? meQuality.id : '', hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
+      qualityNoted = true;
+    }
     var spoofAttributed = false;
     if (!entryAlreadyNoted && ctx && ctx.syncKind && out && typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
       /* v102: at wallet ENTRY there is no signed-in account
@@ -10240,7 +10630,7 @@
         spoofAttributed = true;
       }
     }
-    if (!spoofAttributed && ctx && ctx.syncKind && out && out.diag) {
+    if (!qualityNoted && !spoofAttributed && ctx && ctx.syncKind && out && out.diag) {
       scanTimerStop('w'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
       /* v102: for the entry context the record names the
          profile being entered and its result carries the
@@ -11614,6 +12004,14 @@
       setSurfacePill('u', 'Ready');
       $('topCapture').disabled = false;
       if (res.stopped) { $('topStatus').textContent = 'Capture stopped.'; return; }
+      if (res.qualityRefusal) {
+        /* v111: too dark to judge — a quality refusal, never a
+           spoof conviction (the aggregate rides as evidence). */
+        Sync.noteScan({ kind: 'topup', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
+        $('topMsg').innerHTML = '<div class="error">' + esc(QUALITY_FAIL_MSG) + ' Nothing was changed.</div>';
+        Snd.buzz();
+        return;
+      }
       if (res.spoof && res.spoof.spoof) {
         DB.put('logs', { ts: Date.now(), personId: '', personName: '(add-angles attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
         Sync.noteScan({ kind: 'topup', profileName: '', biomId: '', result: 'Spoof / Screen Replay Detected', spoof: spoofDiagOf(res.spoof) });
@@ -11917,6 +12315,13 @@
       function burstError(res, stepName) {
         if (res.stopped) return 'Capture stopped — nothing was changed.';
         if (res.detectorFailed) return DETECTOR_FAIL_MSG + ' Nothing was changed.';
+        if (res.qualityRefusal) {
+          /* v111: too dark to judge — a quality refusal, never a
+             spoof conviction (the aggregate rides as evidence). */
+          scanTimerStop('u'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
+          Sync.noteScan({ kind: 're-register', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
+          return QUALITY_FAIL_MSG + ' Nothing was changed.';
+        }
         if (res.spoof && res.spoof.spoof) {
           DB.put('logs', { ts: Date.now(), personId: '', personName: '(re-registration attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
           scanTimerStop('u'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total

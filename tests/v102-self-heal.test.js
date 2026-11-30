@@ -166,10 +166,10 @@ function jsonRes(status, body) {
     entrySrc.indexOf('if (!auth.verified) { walletScanFailed(out); return; }') !== -1);
 
   const failedSrc = sliceBetween(appSrc, 'function walletScanFailed(out)', '/* v53 OWNER RECOVERY');
-  check('H2 FAIL the spoof attribution falls back to the entry target when no session exists',
+  check('H2 FAIL the spoof attribution falls back to the entry target when no session exists (v111 named pin change: the Denied branch is additionally guarded by !qualityNoted — a quality refusal notes its own record first; the fallback and the one-record rule are unchanged)',
     failedSrc.indexOf('var meSpoof = walletSessionPerson() || entryFor;') !== -1 &&
     failedSrc.indexOf('var spoofAttributed = false;') !== -1 &&
-    failedSrc.indexOf('if (!spoofAttributed && ctx && ctx.syncKind && out && out.diag)') !== -1);
+    failedSrc.indexOf('if (!qualityNoted && !spoofAttributed && ctx && ctx.syncKind && out && out.diag)') !== -1);
   check('H2 FAIL the scored Denied names the entry target; money contexts keep the anonymous shape and the plain result',
     failedSrc.indexOf("profileName: entryFor ? entryFor.name : ''") !== -1 &&
     failedSrc.indexOf("biomId: entryFor ? entryFor.id : ''") !== -1 &&

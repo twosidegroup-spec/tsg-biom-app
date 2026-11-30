@@ -72,10 +72,10 @@ function sourcePins() {
   check('the seal site revalidates once on a use-time rejection',
     appSrc.indexOf('Vault.revalidate = function ()') !== -1 &&
     appSrc.indexOf('Vault.ready = false; Vault.key = null; Vault._deriveCache = {};') !== -1);
-  check("app.js BUILD_STAMP is 'v110'", appSrc.indexOf("var BUILD_STAMP = 'v110';") !== -1);
-  check("sw.js BUILD is 'v108' and CACHE is 'tsg-biom-shell-v110'",
-    swSrc.indexOf("const BUILD = 'v110';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v110';") !== -1);
-  check("build.txt serves 'v110'", buildTxt === 'v110');
+  check("app.js BUILD_STAMP is 'v112'", appSrc.indexOf("var BUILD_STAMP = 'v112';") !== -1);
+  check("sw.js BUILD is 'v108' and CACHE is 'tsg-biom-shell-v112'",
+    swSrc.indexOf("const BUILD = 'v112';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v112';") !== -1);
+  check("build.txt serves 'v112'", buildTxt === 'v112');
   check("APP_DATA_VERSION stays 'v95' (the v103 law)", appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1);
 }
 
