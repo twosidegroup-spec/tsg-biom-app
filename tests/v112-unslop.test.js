@@ -49,18 +49,23 @@ const buildTxt = fs.readFileSync(path.join(root, 'build.txt'), 'utf8').trim();
 const engineSrc = fs.readFileSync(path.join(root, 'biometrics.js'));
 
 /* ---------- stamps ---------- */
-check('VERSION app, shell and chain agree at v95 data / v113 shell',
+check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp)',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 || appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1);
-check('STAMP this release is v113 in sw.js, app.js and build.txt (the three move together)',
-  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
-  appSrc.indexOf("var BUILD_STAMP = 'v113';") !== -1 &&
-  buildTxt === 'v113');
+check('STAMP this release is v116 in sw.js, app.js and build.txt (the three move together) (v116 named pin change)',
+  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
+  appSrc.indexOf("var BUILD_STAMP = 'v116';") !== -1 &&
+  buildTxt === 'v116');
 
 /* ---------- engine frozen ---------- */
-check('ENGINE biometrics.js SHA-256 is the frozen build',
+/* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
+   frozen reference moves from the pre-v114 build (666256b7...) to
+   the v114 combined engine (002eb24c...) — see ENGINE-RESULTS in
+   the v114 round. The v112 audit's own claim is untouched: it
+   never edited the engine. */
+check('ENGINE biometrics.js SHA-256 is the v114 combined engine',
   crypto.createHash('sha256').update(engineSrc).digest('hex') ===
-  '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd');
+  '002eb24cf0ee799f1ca713b8744394128fa48a91951a2f4190773f1633976a89');
 
 /* ---------- A1: every id'd control has a programmatic name ---------- */
 const controlIds = [];

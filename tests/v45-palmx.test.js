@@ -14,9 +14,11 @@
       packed score at every one of the 5 shifts is INTEGER-EXACT
       against edccScoreAtShift on the unpacked codes — the proof
       that the 0.32 threshold keeps its meaning.
-   3. The 5-shift centre-outward early-exit matcher: a centre hit
-      evaluates exactly 1 shift; a non-pass evaluates all 5;
-      exhaustive mode logs all 5 (the Field Test toggle's data).
+   3. The centre-outward early-exit matcher: a centre hit
+      evaluates exactly 1 shift; a non-pass evaluates all of
+      them; exhaustive mode logs all of them (the Field Test
+      toggle's data). (Shift count: 5 at v45; 25 since the
+      v114 P4 adoption — see the named update in section 3.)
    4. Burst enrolment: exactly 3 time-spaced templates banked;
       burst liveness (micro-shift >= 1.2% + Z variance) passes a
       naturally drifting hand and fails a frozen one.
@@ -185,12 +187,25 @@ function frameObj(tex, opt, sharp) {
     'evaluated=' + mSelf.evaluated.length);
   const other = B.palmprintPackedToBase64(B.palmprintPackCode(B.palmprintEncode(roiImage(PALM_B, 3001, {}), S, S)));
   const mOther = B.palmprintPackedMatch(self, other);
-  check('EXIT a non-pass evaluates all 5 shifts', mOther.evaluated.length === 5 && mOther.score < B.PALMPRINT_THRESHOLD,
+  /* P4 ADOPTION UPDATE (v114 round, 2026-12-01): these three pins
+     previously fixed the matcher's search at the 5-shift spec set
+     [[0,0],[0,-2],[0,2],[-2,0],[2,0]]. The adopted P4 delta sets
+     PALMPRINT_SHIFTS5 = PALMPRINT_SHIFT_ORDER.slice() — the full
+     25-shift centre-outward order — because the 5-shift search was
+     measured to reject genuinely shifted palms (pixel-shift
+     genuine 14/126 -> 121/126, impostors still 0 FA; see the
+     upgrade programme's P4/G1 reports and the v114 round's
+     ENGINE-RESULTS). The behaviour these pins protect is
+     unchanged: a non-pass still evaluates EVERY shift (no early
+     exit below the bar), exhaustive mode still logs every shift,
+     and the order is still centre-first. Only the set's size and
+     membership moved, exactly as the delta specifies. */
+  check('EXIT a non-pass evaluates all 25 shifts', mOther.evaluated.length === 25 && mOther.score < B.PALMPRINT_THRESHOLD,
     'evaluated=' + mOther.evaluated.length + ' score=' + mOther.score.toFixed(3));
   const mEx = B.palmprintPackedMatch(self, other, { exhaustive: true });
-  check('EXIT exhaustive mode evaluates all 5 and logs all 5', mEx.evaluated.length === 5 && Array.isArray(mEx.perShift) && mEx.perShift.length === 5 &&
+  check('EXIT exhaustive mode evaluates all 25 and logs all 25', mEx.evaluated.length === 25 && Array.isArray(mEx.perShift) && mEx.perShift.length === 25 &&
     mEx.perShift[0].dx === 0 && mEx.perShift[0].dy === 0 && mEx.score === mOther.score);
-  check('EXIT the shift set is the spec set, centre first', JSON.stringify(B.PALMPRINT_SHIFTS5) === JSON.stringify([[0, 0], [0, -2], [0, 2], [-2, 0], [2, 0]]),
+  check('EXIT the shift set is the full 25-shift order, centre first', JSON.stringify(B.PALMPRINT_SHIFTS5) === JSON.stringify([[0, 0], [0, -1], [-1, 0], [1, 0], [0, 1], [0, -2], [-1, -1], [1, -1], [-2, 0], [2, 0], [-1, 1], [1, 1], [0, 2], [-1, -2], [1, -2], [-2, -1], [2, -1], [-2, 1], [2, 1], [-1, 2], [1, 2], [-2, -2], [2, -2], [-2, 2], [2, 2]]),
     JSON.stringify(B.PALMPRINT_SHIFTS5));
 })();
 

@@ -46,12 +46,12 @@ const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 const buildTxt = fs.readFileSync(path.join(__dirname, '..', 'build.txt'), 'utf8').trim();
 
-check('VERSION app, shell and chain agree at v95 data / v113 shell',
+check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v113' &&
-  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
-  buildTxt === 'v113' &&
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116' &&
+  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
+  buildTxt === 'v116' &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
 /* ---------- 1a: probe-before-flush ordering (source pins) ---------- */
@@ -94,7 +94,7 @@ function makeEngine(over) {
   const rig = { seq: over.seq || 0 };
   let n = 0;
   const deps = {
-    B: B, modelId: 'palmnet-r3-ep12', appVersion: 'v113',
+    B: B, modelId: 'palmnet-r3-ep12', appVersion: 'v116', // v114 release-stamp update: the rig injects the running build, as it injected v113 at the v113 release
     getPrefs: function () { return prefs; },
     loadOutbox: function () { return Promise.resolve(store.outbox); },
     saveOutbox: function (items) { store.outbox = items; return Promise.resolve(); },
@@ -129,7 +129,7 @@ async function engineTests() {
     const m = makeEngine({ outbox: [scanItem('s-ver')], fetchFn: function (url, opts) { seen.push({ url: url, headers: opts.headers }); return Promise.resolve(jsonRes(201, { ok: true })); } });
     await m.engine.flush(); await tick(20);
     const scanCall = seen.filter(function (c) { return c.url.indexOf('/api/scans') !== -1; })[0];
-    check('VERSION a signed write carries x-app-version: v113', !!scanCall && scanCall.headers['x-app-version'] === 'v113',
+    check('VERSION a signed write carries x-app-version: v114', !!scanCall && scanCall.headers['x-app-version'] === 'v116',
       scanCall ? String(scanCall.headers['x-app-version']) : 'no scan call');
   }
 
@@ -197,11 +197,11 @@ async function engineTests() {
     m.engine.noteScan({ kind: 'verify', profileName: PERSON.name, biomId: PERSON.id, hand: 'left', edccScore: 0.13, palmnetScore: 0.86, result: 'Verified' });
     await tick(60);
     const st = m.engine.state();
-    check('STATE state() names the running build', st.build === 'v113', 'build=' + st.build);
+    check('STATE state() names the running build', st.build === 'v116', 'build=' + st.build);
     check('STATE state() lists the queued item kinds in order',
       JSON.stringify(st.queuedKinds) === JSON.stringify(['profile', 'scan']), JSON.stringify(st.queuedKinds));
     check('STATE the owner status line names the build and the queued kinds',
-      m.engine.statusText().indexOf('Build v113') !== -1 && m.engine.statusText().indexOf('(profile, scan)') !== -1,
+      m.engine.statusText().indexOf('Build v116') !== -1 && m.engine.statusText().indexOf('(profile, scan)') !== -1,
       m.engine.statusText());
   }
 }

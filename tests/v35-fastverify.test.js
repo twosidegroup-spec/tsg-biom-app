@@ -137,15 +137,19 @@ const fastFar = B.verifyPalmprintRoisFast(profileA, [liveSameFar]);
 /* v45 changed expectation, stated plainly: a (2,2) CONTENT offset
    inside a fixed ROI is a sub-cell shift (the matcher moves whole
    code cells, ±2). The v44 pipeline rescued it by re-encoding the
-   ROI at 25 image-level shifts; the spec's matcher does not, and
-   this fixture measures 0.192 — below threshold. In the shipped
-   app the probe is never a fixed ROI: it is warped from the live
-   landmarks, so presentation movement is absorbed by the warp
-   (the palmprint suite's WARP section measures that path at
-   0.53+). This check pins the limitation where it belongs — on
-   the raw matcher — instead of hiding it. */
-check('FAST a sub-cell content offset inside a fixed ROI is NOT rescued by the 5-shift code matcher (measured, v45 limitation)',
-  fastFar.verified === false && fastFar.similarity < B.PALMPRINT_THRESHOLD, 'sim=' + (fastFar.similarity || 0).toFixed(3));
+   ROI at 25 image-level shifts; the spec's matcher did not, and
+   this fixture measured 0.192 — below threshold.
+   P4 ADOPTION UPDATE (v114 round, 2026-12-01): the adopted P4
+   delta widens the packed matcher's search to the full 25-shift
+   order, so this same fixture is now rescued by the code matcher
+   itself — measured sim 0.425, over the 0.32 bar (the warp
+   batteries behind the adoption: pixel-shift genuine 14/126 ->
+   121/126, impostors 0 FA; see ENGINE-RESULTS in the v114
+   round). The pin now records the new measured behaviour. The
+   denial pins around it (a different palm is still denied, fast
+   and exact alike) are unchanged. */
+check('FAST a sub-cell content offset inside a fixed ROI IS rescued by the 25-shift code matcher (measured, v114 P4 adoption)',
+  fastFar.verified === true && fastFar.similarity >= B.PALMPRINT_THRESHOLD, 'sim=' + (fastFar.similarity || 0).toFixed(3));
 const fastMirror = B.verifyPalmprintRoisFast(profileA, [B.flipGrayHorizontal(liveSame, B.PALMPRINT_ROI_SIZE, B.PALMPRINT_ROI_SIZE)]);
 check('FAST mirror-twin presentation verifies', fastMirror.verified === true, 'sim=' + (fastMirror.similarity || 0).toFixed(3));
 

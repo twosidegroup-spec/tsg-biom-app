@@ -1,9 +1,29 @@
-/* TSG Biom service worker - caches the app shell only.
+/* TSG Biom service worker - caches the app shell, and (v114)
+   the pinned scan assets in a separate BUILD-named cache.
    The vendored runtimes (vendor/) and the biometric model (models/)
-   are intentionally NOT cached here; they load from this origin over
-   the network on every load so the bytes the app verifies are always
-   the bytes currently served (the model is additionally SHA-256
-   verified against the hash pinned in app code).
+   were, up to v113, intentionally NOT cached here: they loaded from
+   this origin over the network on every load so the bytes the app
+   verifies are always the bytes currently served. v114 reverses
+   that for these paths ONLY, on the strength of the integrity
+   check that already runs AFTER the bytes arrive, wherever they
+   arrived from: MpRuntime in app.js reassembles every MediaPipe
+   file from its parts and verifies byte length AND SHA-256
+   against pins held in code before any Blob URL exists
+   (app.js MP_EXPECTED_FILES / assembleFile), and the PalmNet
+   loader does the same for the model program and weights
+   (fetchModelContainer + the worker loader). A cached copy that
+   was tampered with, truncated or swapped therefore fails the
+   same hash check a tampered NETWORK copy would fail, and the
+   runtime resolves to its honest "not ready" path — the cache
+   can only ever serve bytes the assembly check then accepts or
+   rejects, exactly as the network could. What caching changes
+   is only WHERE the pre-verification bytes come from: ~30 MB of
+   pinned parts no longer re-cross a slow link on every load.
+   The asset cache is named by BUILD (below), so a release bump
+   orphans it and activate deletes it with the old shell caches;
+   a new release's assets are fetched fresh and re-verified at
+   assembly like any other bytes. The shell strategy below is
+   untouched: shell files keep their exact v113 behaviour.
 
    v71 (Order 1 — the old-design flash): the shell strategy is
    NETWORK-FIRST. v69 and earlier used stale-while-revalidate,
@@ -38,11 +58,21 @@
    2026-11-30 11:22). BUILD must equal app.js's BUILD_STAMP
    and build.txt; tests/v103-shell-selfupdate.test.js pins
    the three together. */
-const BUILD = 'v113';
+const BUILD = 'v116';
 /* Spelled out (not concatenated) so the full cache name stays
    greppable in this file; the v103 suite pins
    CACHE === 'tsg-biom-shell-' + BUILD. */
-const CACHE = 'tsg-biom-shell-v113';
+const CACHE = 'tsg-biom-shell-v116';
+/* v114: the dedicated scan-asset cache, in its OWN namespace —
+   deliberately NOT under the 'tsg-biom-shell-' prefix, so the
+   app.js shell self-update probe (which deletes shell-prefixed
+   caches only) never wipes it mid-session, and the shell budget
+   gate (g2-precache) keeps measuring the shell alone. Spelled
+   out like CACHE so the full name stays greppable; it is tied
+   to BUILD by construction, so when the coordinator stamps a
+   new BUILD this name moves with it and activate (below)
+   deletes the orphaned previous asset cache. */
+const ASSET_CACHE = 'tsg-biom-assets-v116';
 /* v75 (flash fix): the network leg of network-first is TIMED.
    v71–v74 raced nothing: on a stalled connection (a phone on a
    weak signal at the moment of opening) the fetch could hang
@@ -102,9 +132,14 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  /* v103: every cache that is not the current build's is
+     deleted. v114: "the current build's" is now TWO caches —
+     the shell cache and the BUILD-named asset cache; every
+     older shell OR asset cache (orphaned by a BUILD bump) is
+     deleted here exactly as before. */
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== ASSET_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -128,13 +163,40 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return; // cross-origin: network only
-  // v64 (Seat 2 M-3): same-origin model and vendor paths are also
-  // network-only — never matched from, or written to, this cache.
-  // v68: the detector binary parts live under /vendor/.../parts/,
-  // so they inherit this rule — the bytes the app assembles and
-  // hash-verifies are always the bytes currently served, never a
-  // stale cached copy.
-  if (url.pathname.indexOf('/models/') !== -1 || url.pathname.indexOf('/vendor/') !== -1) return;
+  // v64 (Seat 2 M-3) / v68: same-origin model and vendor paths
+  // were network-only — the bytes the app assembles and
+  // hash-verifies were always the bytes currently served.
+  // v114: these paths are now CACHE-FIRST, but only ever in the
+  // dedicated BUILD-named ASSET_CACHE — never matched from, or
+  // written to, the shell cache — and the reversal is safe for
+  // exactly one reason: the bytes are not trusted on arrival
+  // from ANY source. MpRuntime verifies every assembled file's
+  // byte length and SHA-256 against code pins before use
+  // (app.js assembleFile), and the PalmNet loader verifies the
+  // program and weights the same way, so a tampered cached
+  // response is rejected at assembly exactly like a tampered
+  // network response; the detector/model simply does not run.
+  // First fetch populates the cache with the response bytes as
+  // served (verification happens later, at assembly, on every
+  // load — cached bytes are re-verified every time they are
+  // assembled, not trusted because they were cached). Only OK
+  // responses are stored. A cache miss with a failed network
+  // leg propagates the failure, as the network-only rule did.
+  if (url.pathname.indexOf('/models/') !== -1 || url.pathname.indexOf('/vendor/') !== -1) {
+    event.respondWith(
+      caches.open(ASSET_CACHE).then((cache) => cache.match(event.request)).then((hit) => {
+        if (hit) return hit;
+        return fetch(event.request).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(ASSET_CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
   // v103: build.txt is the app shell's freshness probe — it
   // must always reach the network, never a cache, or the probe
   // would compare the running build against a stale stamp.

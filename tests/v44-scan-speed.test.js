@@ -169,10 +169,16 @@ function workerCall(msg) {
     wMulti && wMulti.results ? 'sim=' + wMulti.results[0].similarity.toFixed(4) : 'no results');
   const wExh = workerCall({ id: 3, profile: profile, liveRois: [impF.roi], exhaustive: true });
   const mExh = B.verifyPalmprintRois(profile, [impF.roi], { exhaustive: true });
+  /* P4 ADOPTION UPDATE (v114 round, 2026-12-01): the expected log
+     length moves 30 -> 150 because the adopted P4 delta widens the
+     packed matcher search from 5 shifts to the full 25-shift order
+     (6 probe x enrolled pairs x 25 shifts). The assertion's point
+     is unchanged: the worker's exhaustive log is complete and
+     bit-identical to the main thread's. */
   check('WORKER exhaustive call carries the per-shift log, identical to the main thread',
-    !!wExh && !!wExh.result && Array.isArray(wExh.result.shiftLog) && wExh.result.shiftLog.length === 30 &&
+    !!wExh && !!wExh.result && Array.isArray(wExh.result.shiftLog) && wExh.result.shiftLog.length === 150 &&
     wExh.result.similarity === mExh.similarity && JSON.stringify(wExh.result.shiftLog) === JSON.stringify(mExh.shiftLog),
-    wExh && wExh.result ? 'shifts=' + wExh.result.shiftLog.length + ' (6 probe x enrolled pairs x 5 shifts)' : 'no result');
+    wExh && wExh.result ? 'shifts=' + wExh.result.shiftLog.length + ' (6 probe x enrolled pairs x 25 shifts)' : 'no result');
 })();
 
 /* ---------------- deadline behaviour ------------------------------ */

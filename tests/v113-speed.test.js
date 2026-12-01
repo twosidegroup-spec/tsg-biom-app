@@ -71,11 +71,11 @@ function check(name, cond, detail) {
 }
 
 /* ---------- stamps: P3 does not move the release ---------- */
-check('VERSION stamps stay at v113 (app BUILD_STAMP, sw BUILD + CACHE, build.txt)',
-  appSrc.indexOf("var BUILD_STAMP = 'v113';") !== -1 &&
-  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
-  buildTxt === 'v113');
+check('VERSION stamps at v116 (app BUILD_STAMP, sw BUILD + CACHE, build.txt) (v113 staged at v113; the v116 release stamp supersedes) (v116 named pin change)',
+  appSrc.indexOf("var BUILD_STAMP = 'v116';") !== -1 &&
+  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
+  buildTxt === 'v116');
 
 /* ---------- frozen bars ---------- */
 check('FREEZE the shipped bars are untouched (EDCC 0.32 / PalmNet 0.5895)',

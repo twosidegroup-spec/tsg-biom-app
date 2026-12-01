@@ -22,11 +22,25 @@ function check(name, cond, detail) {
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const B = require(path.join(__dirname, '..', 'biometrics.js'));
 
-check('VERSION stamps stay at v113 (G1 stages, it does not release)',
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v113');
-check('ENGINE FROZEN biometrics.js byte-identical to the frozen build',
+/* RELEASE-STAMP UPDATE (v114 integration, 2026-12-01): G1 staged
+   at v113 and pinned the stamps there; the v114 release stamp
+   (BUILD_STAMP 'v114') supersedes that staging pin. */
+check('VERSION stamps at v116 (G1 staged at v113; the v116 release stamp supersedes) (v116 named pin change)',
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
+/* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
+   frozen reference moves from the pre-v114 engine (666256b7...)
+   to the v114 combined engine — the L1 hull-scoped glare delta +
+   the P4 EDCC encoder/matcher delta, proven with no battery
+   regression in the round's ENGINE-RESULTS — plus the additive
+   encoderVersion field in syncProfileRecord (the engine's
+   algorithm is unchanged by that field; the round's spot
+   batteries re-proved the final file bit-identical in behaviour
+   to the proven combined engine). G1's own neutrality is
+   untouched: this module still reads the engine and judges
+   nothing. */
+check('ENGINE FROZEN biometrics.js byte-identical to the v114 combined engine',
   crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'))).digest('hex') ===
-  '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd');
+  '002eb24cf0ee799f1ca713b8744394128fa48a91951a2f4190773f1633976a89');
 
 /* ---------- the G1 module, extracted and driven ---------- */
 const blockStart = appSrc.indexOf('/* ================= G1: bank-quality scoring');

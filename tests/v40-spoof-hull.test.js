@@ -182,7 +182,18 @@ const fullScreen = frame((x, y) => {
   return Math.round(v);
 });
 const cFull = B.screenSpoofCheck(fullScreen, W, H, HULL);
-check('HULL-C the full simulated screen replay is still rejected through the hull path', cFull.spoof === true && cFull.reasons.length >= 2,
+/* L1 ADOPTION UPDATE (v114 round, 2026-12-01): this pin previously
+   required reasons.length >= 2. Under the L1 hull-scoped glare delta
+   the fixture's glare patch (x 96-144, y 12-48) sits OUTSIDE its palm
+   hull, so the scoped engine no longer reports a glare reason for it;
+   the reason count falls 2 -> 1. The VERDICT half of the pin is
+   unchanged: the fixture is still rejected, on grid-alone (density
+   0.93, coherence 1.00, coverage 1.00). The pin now asserts verdict +
+   the grid reason, and asserts the glare reason's absence as the
+   recorded L1 behaviour. No other pin in this suite changes. */
+check('HULL-C the full simulated screen replay is still rejected through the hull path', cFull.spoof === true && cFull.reasons.length >= 1 &&
+  cFull.reasons.some(r => /pixel-grid pattern detected in the palm region/.test(r)) &&
+  !cFull.reasons.some(r => /glass glare/.test(r)),
   cFull.reasons.join(' | '));
 
 /* ---------- (d) halftone print at print scale, whole palm ---------

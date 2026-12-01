@@ -50,11 +50,19 @@ function check(name, cond, detail) {
 
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'));
-const FROZEN = '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd';
-check('ENGINE FROZEN biometrics.js byte-identical to the frozen build',
+/* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
+   frozen reference moves from the pre-v114 build (666256b7...) to
+   the v114 combined engine (002eb24c...) — see ENGINE-RESULTS in
+   the v114 round. P3c's own claim is untouched: it never edited
+   the engine. */
+const FROZEN = '002eb24cf0ee799f1ca713b8744394128fa48a91951a2f4190773f1633976a89';
+check('ENGINE FROZEN biometrics.js byte-identical to the v114 combined engine',
   crypto.createHash('sha256').update(engineSrc).digest('hex') === FROZEN);
-check('STAMPS unchanged at v113 (stage only)',
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v113');
+/* RELEASE-STAMP UPDATE (v114 integration, 2026-12-01): P3c staged
+   at v113 and pinned the stamp there; the v114 release stamp
+   supersedes that staging pin. */
+check('STAMPS at v116 (P3c staged at v113; the v116 release stamp supersedes) (v116 named pin change)',
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
 
 /* ---------- the v111+P3c module, extracted and driven ---------- */
 const blockStart = appSrc.indexOf('/* ================= v111: low-light capture conditioning');

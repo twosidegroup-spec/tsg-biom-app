@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v113';
+  var BUILD_STAMP = 'v116';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1026,12 +1026,16 @@
       if (queue) {
         for (var ri = 0; ri < deferredLive.tombstones.length; ri++) queue.push(deferredLive.tombstones[ri]);
         for (var rj = 0; rj < deferredLive.parked.length; rj++) queue.push(deferredLive.parked[rj]);
+        /* v116: assign items rotated aside by the flush loop
+           re-join the same way. */
+        var assignsList = deferredLive.assigns || [];
+        for (var rk = 0; rk < assignsList.length; rk++) queue.push(assignsList[rk]);
       }
       deferredLive = null;
     }
     function visibleQueue() {
       var v = queue ? queue.slice() : [];
-      if (deferredLive) v = v.concat(deferredLive.parked, deferredLive.tombstones);
+      if (deferredLive) v = v.concat(deferredLive.parked, deferredLive.tombstones, deferredLive.assigns || []);
       return v;
     }
     var flushing = false;
@@ -1100,6 +1104,73 @@
        the entry again (an unblock reaches terminals here). */
     var blockedIds = null;
     var blockedIdsPromise = null;
+    /* v116 (RESET EPOCH — the Chairman's master-reset
+       propagation, 2026-12-01): the server carries a global
+       reset epoch; every DEVELOPMENT master reset bumps it.
+       resetEpochLocal is this device's knowledge of it,
+       persisted through the optional loadEpoch/saveEpoch deps
+       (the versions-map pattern; null until first loaded).
+       epochStale latches the moment a server contact reports
+       an epoch NEWER than the local one while this device
+       holds local data (or any previously adopted epoch):
+       from that moment the flush refuses to run — the local
+       data belongs to a wiped world and its credential is
+       already dead server-side — and deps.onEpochReset fires
+       so the wiring wipes every local store and lands on the
+       fresh registration flow. A brand-new device (no local
+       data, no epoch ever adopted) adopts the server's epoch
+       silently: there is nothing to wipe. Teachers: the pull
+       body, /me reads (heal + test), profile write acks, the
+       assign ack and the presence heartbeat — whichever
+       contact comes first. */
+    var resetEpochLocal = null;
+    var epochPromise = null;
+    var epochStale = false;
+    var epochNotified = false;
+    function ensureEpoch() {
+      if (resetEpochLocal !== null) return Promise.resolve(resetEpochLocal);
+      if (!deps.loadEpoch) { resetEpochLocal = 0; return Promise.resolve(0); }
+      if (!epochPromise) {
+        epochPromise = Promise.resolve().then(function () { return deps.loadEpoch(); })
+          .then(function (v) { resetEpochLocal = (typeof v === 'number' && isFinite(v) && v > 0) ? Math.floor(v) : 0; return resetEpochLocal; })
+          .catch(function () { resetEpochLocal = 0; return 0; });
+      }
+      return epochPromise;
+    }
+    function persistEpoch() {
+      if (!deps.saveEpoch || resetEpochLocal === null) return;
+      try { deps.saveEpoch(resetEpochLocal); } catch (e) {}
+    }
+    function learnEpoch(serverEpoch) {
+      if (typeof serverEpoch !== 'number' || !isFinite(serverEpoch) || serverEpoch < 0) return;
+      var se = Math.floor(serverEpoch);
+      ensureEpoch().then(function (local) {
+        if (se <= local) return;
+        var hasData = false;
+        try { hasData = !!(deps.hasLocalData && deps.hasLocalData()); } catch (e) { hasData = false; }
+        if (!hasData && local === 0) {
+          /* First contact ever on an empty device: adopt. */
+          resetEpochLocal = se; persistEpoch(); return;
+        }
+        epochStale = true;
+        if (!epochNotified) {
+          epochNotified = true;
+          if (deps.onEpochReset) { try { deps.onEpochReset(se); } catch (e) {} }
+        }
+        deps.onStatus();
+      }).catch(function () {});
+    }
+    /* v116: after the wiring has wiped for a reset, the fresh
+       world adopts the epoch that caused it — the new local
+       state starts level with the server instead of wiping
+       again on the next contact. */
+    function adoptEpoch(v) {
+      if (typeof v === 'number' && isFinite(v) && v >= 0) resetEpochLocal = Math.floor(v);
+      else if (resetEpochLocal === null) resetEpochLocal = 0;
+      epochStale = false;
+      epochNotified = false;
+      persistEpoch();
+    }
     function ensureBlockedIds() {
       if (blockedIds !== null) return Promise.resolve(blockedIds);
       if (!deps.loadBlockedIds) { blockedIds = {}; return Promise.resolve(blockedIds); }
@@ -1456,6 +1527,15 @@
       if (!active()) return false;
       var core = deps.B.syncProfileRecord(person, deps.now());
       if (!core) return false;
+      /* v116: a profile still waiting for its server-assigned
+         number has no profile item of its own — the server
+         cannot know its temporary ID. Its bank rides the
+         ASSIGN item's core, refreshed here, so the number
+         request always carries the newest bank. */
+      if (person && person.pendingAssignment === true && isTempId(person.id)) {
+        noteAssignment(person, core);
+        return true;
+      }
       /* v61 (B1): the emit boundary seals the bank before it is
          queued, via the optional deps.encryptProfileCore (the
          app wires the vault there; rigs that do not provide it
@@ -1686,6 +1766,7 @@
       }).then(function (r) {
         if (r.res && r.res.status === 200 && r.j && r.j.ok === true && r.j.revoked !== true &&
             typeof r.j.lastSeq === 'number' && isFinite(r.j.lastSeq)) {
+          learnEpoch(r.j.resetEpoch); // v116: /me carries the epoch — the heal read teaches it
           if (deps.setSeq) deps.setSeq(r.j.lastSeq);
           seqDesync = false;
           return { healed: true, adopted: true, deviceId: p.deviceId };
@@ -1727,7 +1808,7 @@
         if (deps.appVersion) headers['x-app-version'] = deps.appVersion;
         if (!sign || !deps.signRequest) return Promise.resolve({ headers: headers, seq: null });
         var seq = (deps.getSeq ? deps.getSeq() : 0) + 1;
-        var path = item.type === 'scan' ? '/api/scans' : item.type === 'research' ? '/api/research/frames' : '/api/profiles';
+        var path = item.type === 'scan' ? '/api/scans' : item.type === 'research' ? '/api/research/frames' : item.type === 'assign' ? '/api/profiles/assign' : '/api/profiles';
         return Promise.resolve()
           .then(function () { return deps.signRequest(p.deviceSecret, p.deviceId, seq, 'POST', path, bodyObj); })
           .then(function (sig) {
@@ -1841,15 +1922,25 @@
          under another device), but the refusal's item is
          parked, not latched — scans and other banks' items
          must flow while one bank's ownership is unresolved. */
-      if (flushing || keyRejected || revoked || seqDesync || !active()) return Promise.resolve(state());
+      /* v116: while the epoch is stale this device's local
+         data belongs to a wiped world — the flush must not
+         run at all (the wiring is wiping; the credential is
+         dead server-side regardless). */
+      if (flushing || keyRejected || revoked || seqDesync || epochStale || !active()) return Promise.resolve(state());
       flushing = true;
-      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(async function () {
+      return ensureLoaded().then(function () { return ensureVersions(); }).then(function () { return ensureTombstones(); }).then(function () { return ensureBlockedIds(); }).then(function () { return ensureEpoch(); }).then(async function () {
         /* v105: a profile emit waiting on its seal is retried
            FIRST, so this flush — whatever record triggered it —
            carries the waiting profile in the same flush window
            (a fresh enrolment's profile lands with its enrol
            scan, not at some later boot's pull). */
         await retryPendingProfileEmits();
+        /* v116: pending number assignments go before the main
+           loop for the same reason — a registration completed
+           offline takes its real TSGB<n> at the first contact
+           that can carry it, and the items queued under its
+           temporary ID are re-keyed in the same pass. */
+        await processAssignItems();
         var p = prefs();
         var base = String(p.endpoint || '').replace(/\/+$/, '');
         if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
@@ -1878,9 +1969,10 @@
            see the blocked branch below. */
         var deferredTombstones = [];
         var deferredParked = [];
+        var deferredAssigns = [];
         /* P7: publish the deferred lists so persist() snapshots
            taken anywhere inside this run include their items. */
-        deferredLive = { parked: deferredParked, tombstones: deferredTombstones };
+        deferredLive = { parked: deferredParked, tombstones: deferredTombstones, assigns: deferredAssigns };
         while (queue.length) {
           var item = queue[0];
           /* v106 (Item 1): ENROL-SCAN HOIST. The API's tombstone
@@ -1931,6 +2023,16 @@
               continue;
             }
           }
+          if (item.type === 'assign') {
+            /* v116: assignments are carried by the pre-pass
+               (processAssignItems, above the loop); one still
+               queued here was left behind by a failed pre-pass
+               — rotate it aside for this run like a parked
+               item, never send it down the profile/scan path. */
+            dropItem(item);
+            deferredAssigns.push(item);
+            continue;
+          }
           if (item.type === 'research' && deps.researchConsentOn && !deps.researchConsentOn()) {
             /* v81 (seat-fix): consent re-checked at SEND time.
                A withdrawal that landed while this bundle sat in
@@ -1980,13 +2082,22 @@
             if (item.type === 'profile' && !anyParkedProfile()) bankOwnedElsewhere = false;
             lastSyncTs = deps.now();
             lastError = '';
-            if (isProfile && versions) {
+            if (isProfile) {
               var ack = await readJsonSafe(res);
-              versions[item.record.biomId] = ack && typeof ack.version === 'number' ? ack.version : (bodyObj.baseVersion || 0) + 1;
-              if (item.type === 'tombstone') tombstonedIds[item.record.biomId] = true;
-              if (item.type === 'profile') { delete tombstonedIds[item.record.biomId]; delete reemit409[item.record.biomId]; }
-              persistVersions();
-              persistTombstones(); // v100 (Part 6a): the knowledge is persisted, not just remembered
+              /* v116: the write ack carries the reset epoch —
+                 a flush learns a master reset here too (the
+                 wiring's wipe follows; this item already
+                 landed because the server accepted it BEFORE
+                 the reset in its own timeline, or the epoch
+                 simply matches). */
+              learnEpoch(ack && ack.resetEpoch);
+              if (versions) {
+                versions[item.record.biomId] = ack && typeof ack.version === 'number' ? ack.version : (bodyObj.baseVersion || 0) + 1;
+                if (item.type === 'tombstone') tombstonedIds[item.record.biomId] = true;
+                if (item.type === 'profile') { delete tombstonedIds[item.record.biomId]; delete reemit409[item.record.biomId]; }
+                persistVersions();
+                persistTombstones(); // v100 (Part 6a): the knowledge is persisted, not just remembered
+              }
             }
             /* v78: a profile write for the blocked ID just went
                through — the block was lifted server-side (an
@@ -2263,7 +2374,7 @@
            back into queue and clears deferredLive BEFORE the
            persist, so the snapshot is exactly the queue — the
            same items, never duplicated, never omitted. */
-        if (deferredTombstones.length || deferredParked.length) {
+        if (deferredTombstones.length || deferredParked.length || deferredAssigns.length) {
           restoreDeferred();
           await persist();
         } else {
@@ -2285,7 +2396,7 @@
            event. The latch guard mirrors flush()'s own entry. */
         if (flushAgain) {
           flushAgain = false;
-          if (queue && queue.length && !keyRejected && !revoked && !seqDesync && active()) return runFlush();
+          if (queue && queue.length && !keyRejected && !revoked && !seqDesync && !epochStale && active()) return runFlush();
         }
         return state();
       }).catch(function () {
@@ -2384,6 +2495,15 @@
         }
         if (!res || res.status !== 200) return state();
         var j = await readJsonSafe(res);
+        /* v116: the summary body carries the reset epoch —
+           the pull is a first-class epoch teacher, and it
+           runs at every app open. When it teaches a newer
+           epoch this device is stale: the rows belong to a
+           wiped world and are NOT processed (no tombstone
+           learning, no reconciliation) — the wiring wipes
+           via onEpochReset and the next open starts fresh. */
+        learnEpoch(j && j.resetEpoch);
+        if (epochStale) { deps.onStatus(); return state(); }
         var rows = j && Array.isArray(j.profiles) ? j.profiles : [];
         /* v78: this device's own Biom ID, resolved once per pull
            (the wiring's wallet session). Only the own row may
@@ -2490,6 +2610,242 @@
         if (deps.purgeReconcile) { try { await deps.purgeReconcile(rowById); } catch (e) {} }
         return state();
       }).catch(function () { return state(); });
+    }
+
+    /* v115 (ACCOUNT GUARD — the Chairman's ruling, 2026-12-01:
+       one Biom ID = one account = one palm): a read-only lookup
+       of ONE Biom ID in the server summary, for the enrolment
+       guard. The enrol flow mints IDs from a LOCAL counter that
+       starts at 2841 on every device, so a second device's fresh
+       registration re-mints an ID the server already holds; this
+       lookup is how the flow learns that BEFORE creating anything.
+       Resolves:
+       - null — no server knowledge (sync inactive, no credential
+         yet, network failure, a refusal): the caller proceeds and
+         the API's hand/create guards remain the backstop, so
+         offline enrolment is never blocked by a check that could
+         not run;
+       - { exists:false } — the summary answered and carries no
+         LIVE row for the ID (absent entirely, or a tombstone: a
+         deleted ID may be re-enrolled through the claim rules);
+       - { exists:true, hand, ownerDeviceId, version } — a LIVE
+         row: the ID is taken.
+       Unlike pull() this mutates NOTHING — no latches, no
+       tombstone learning, no reconciliation — it only reads. */
+    function serverProfile(biomId) {
+      if (!active() || !biomId) return Promise.resolve(null);
+      return (async function () {
+        var p = prefs();
+        var base = String(p.endpoint || '').replace(/\/+$/, '');
+        if (!credentialed(p) && p.deviceKey && deps.saveCredential) {
+          await bootstrap('no-credential');
+          p = prefs();
+        }
+        if (!credentialed(p)) return null;
+        var auth = await authHeaders({ type: 'summary' }, null, false);
+        var res = null;
+        try {
+          res = await deps.fetchFn(base + '/api/profiles?summary=1', { method: 'GET', headers: auth.headers });
+        } catch (e) { return null; }
+        if (!res || res.status !== 200) return null;
+        var j = await readJsonSafe(res);
+        learnEpoch(j && j.resetEpoch); // v116: the guard's read teaches the epoch too
+        var rows = j && Array.isArray(j.profiles) ? j.profiles : null;
+        if (!rows) return null;
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          if (!row || row.biomId !== biomId) continue;
+          if (row.deleted === true) return { exists: false, deleted: true };
+          return {
+            exists: true,
+            hand: (row.hand === 'left' || row.hand === 'right') ? row.hand : null,
+            ownerDeviceId: typeof row.ownerDeviceId === 'string' ? row.ownerDeviceId : null,
+            version: typeof row.version === 'number' ? row.version : 0
+          };
+        }
+        return { exists: false };
+      })().catch(function () { return null; });
+    }
+
+    /* ---------- v116: server-assigned numbers + presence ----------
+       Registration never chooses an account number again (the
+       v115 root cause: every device minted from a local counter
+       starting at 2841). The enrol flow asks the server to
+       assign one — POST /api/profiles/assign, the profile core
+       WITHOUT a biomId — and the first registration ever is
+       TSGB1. Two paths:
+       - assignProfile(person): the online fast path, tried at
+         the banking step. Resolves { biomId, version } or null
+         (offline, uncredentialed, sealing failed, refused) —
+         null is never an error to the caller, it selects the
+         pending path.
+       - noteAssignment(person): the pending path. The person
+         exists locally under a temporary TSGB-PENDING-<n> ID
+         with pendingAssignment set; an 'assign' outbox item
+         carries the sealed core, and the flush's pre-pass
+         (processAssignItems) completes it at the first contact
+         that can carry it: queued scans re-key to the real ID
+         and deps.onAssigned re-keys the local profile. */
+    function isTempId(id) { return typeof id === 'string' && id.indexOf('TSGB-PENDING-') === 0; }
+    function assignCoreOf(person) {
+      var core = deps.B.syncProfileRecord(person, deps.now());
+      if (!core) return null;
+      /* The assign route REFUSES a body carrying a biomId —
+         assignment means the client does not choose. The
+         record stored server-side gets the allocated ID. */
+      delete core.biomId;
+      delete core.baseVersion;
+      return core;
+    }
+    function sealCore(core) {
+      if (!deps.encryptProfileCore) return Promise.resolve(core);
+      return Promise.resolve().then(function () { return deps.encryptProfileCore(core); })
+        .then(function (sealed) { return sealed || null; })
+        .catch(function () { return null; });
+    }
+    function assignProfile(person) {
+      if (!active() || !person) return Promise.resolve(null);
+      if (deps.withWriteLock) return deps.withWriteLock(function () { return assignProfileLocked(person); });
+      return assignProfileLocked(person);
+    }
+    function assignProfileLocked(person) {
+      return (async function () {
+        var p = prefs();
+        var base = String(p.endpoint || '').replace(/\/+$/, '');
+        if (!credentialed(p) && p.deviceKey && deps.saveCredential) { await bootstrap('no-credential'); p = prefs(); }
+        if (!credentialed(p)) return null;
+        var draft = {};
+        Object.keys(person).forEach(function (k) { draft[k] = person[k]; });
+        draft.id = 'TSGB0'; // shape placeholder only — stripped from the wire core below
+        var core = assignCoreOf(draft);
+        if (!core) return null;
+        var sealed = await sealCore(core);
+        if (!sealed) return null;
+        var auth = await authHeaders({ type: 'assign' }, sealed, true);
+        var res = null;
+        try { res = await deps.fetchFn(base + '/api/profiles/assign', { method: 'POST', headers: auth.headers, body: JSON.stringify(sealed) }); }
+        catch (e) { return null; }
+        if (!res || res.status < 200 || res.status >= 300) { commitSeqIfConsumed(res, auth.seq); return null; }
+        commitSeq(auth.seq);
+        var ack = await readJsonSafe(res);
+        learnEpoch(ack && ack.resetEpoch);
+        if (!ack || typeof ack.biomId !== 'string' || !ack.biomId) return null;
+        await ensureVersions();
+        if (versions) { versions[ack.biomId] = typeof ack.version === 'number' ? ack.version : 1; persistVersions(); }
+        lastSyncTs = deps.now();
+        lastError = '';
+        deps.onStatus();
+        return { biomId: ack.biomId, version: typeof ack.version === 'number' ? ack.version : 1 };
+      })().catch(function () { return null; });
+    }
+    function noteAssignment(person, coreOpt) {
+      if (!active() || !person || !isTempId(person.id)) return Promise.resolve(false);
+      var core = coreOpt ? (function () { var c = {}; Object.keys(coreOpt).forEach(function (k) { c[k] = coreOpt[k]; }); delete c.biomId; delete c.baseVersion; return c; })() : assignCoreOf(person);
+      if (!core) return Promise.resolve(false);
+      var tempId = person.id;
+      return sealCore(core).then(function (sealed) {
+        if (!sealed) return false;
+        return ensureLoaded().then(function () {
+          var found = false;
+          for (var i = 0; i < queue.length; i++) {
+            if (queue[i] && queue[i].type === 'assign' && queue[i].tempId === tempId) { queue[i].record = sealed; found = true; break; }
+          }
+          if (!found) queue.push({ type: 'assign', tempId: tempId, record: sealed });
+          persist();
+          scheduleFlush();
+          return true;
+        });
+      }).catch(function () { return false; });
+    }
+    async function processAssignItems() {
+      if (epochStale || !queue) return;
+      var has = false;
+      for (var i = 0; i < queue.length; i++) { if (queue[i] && queue[i].type === 'assign') { has = true; break; } }
+      if (!has) return;
+      var p = prefs();
+      var base = String(p.endpoint || '').replace(/\/+$/, '');
+      if (!credentialed(p) && p.deviceKey && deps.saveCredential) { await bootstrap('no-credential'); p = prefs(); }
+      if (!credentialed(p)) return;
+      for (var ai = 0; ai < queue.length; ai++) {
+        var ait = queue[ai];
+        if (!ait || ait.type !== 'assign') continue;
+        var aauth = await authHeaders({ type: 'assign' }, ait.record, true);
+        var ares = null;
+        try { ares = await deps.fetchFn(base + '/api/profiles/assign', { method: 'POST', headers: aauth.headers, body: JSON.stringify(ait.record) }); }
+        catch (e) { lastError = 'network unreachable — will retry'; scheduleBackoff(); return; }
+        if (ares && ares.status >= 200 && ares.status < 300) {
+          commitSeq(aauth.seq);
+          var aack = await readJsonSafe(ares);
+          learnEpoch(aack && aack.resetEpoch);
+          var realId = aack && typeof aack.biomId === 'string' ? aack.biomId : '';
+          var tempId = ait.tempId;
+          dropItem(ait);
+          if (realId && tempId) {
+            await ensureVersions();
+            if (versions) { versions[realId] = aack && typeof aack.version === 'number' ? aack.version : 1; persistVersions(); }
+            /* Every queued record written under the temporary
+               ID — the enrol scan above all — is re-keyed to
+               the real number before it can be sent. */
+            for (var qi = 0; qi < queue.length; qi++) {
+              var q = queue[qi];
+              if (q && q.record && q.record.biomId === tempId) q.record.biomId = realId;
+            }
+            if (pendingProfileEmits[tempId]) { pendingProfileEmits[realId] = pendingProfileEmits[tempId]; delete pendingProfileEmits[tempId]; }
+            if (deps.onAssigned) { try { deps.onAssigned(tempId, realId, versions ? versions[realId] : 1); } catch (e) {} }
+            lastSyncTs = deps.now();
+            lastError = '';
+          }
+          await persist();
+          ai = -1;
+          continue;
+        }
+        if (ares && ares.status === 400) {
+          /* A core the server will never accept (its shape is
+             refused on its merits): drop the item rather than
+             wedging every flush on it, and tell the wiring.
+             The local profile stays, unassigned — nothing else
+             is lost, and a later bank change re-notes the
+             assignment through noteProfile's routing. */
+          commitSeq(aauth.seq);
+          dropItem(ait);
+          var aerr = await readJsonSafe(ares);
+          if (deps.onAssignRefused) { try { deps.onAssignRefused(ait.tempId, aerr); } catch (e) {} }
+          await persist();
+          ai = -1;
+          continue;
+        }
+        /* Any other answer — a blocked network's 403, a 409
+           after conflict exhaustion, a 5xx: the item STAYS.
+           The backoff ladder retries it; the main loop rotates
+           it aside for this run. */
+        commitSeqIfConsumed(ares, aauth.seq);
+        if (ares) lastError = 'server answered ' + ares.status + ' — will retry';
+        scheduleBackoff();
+        return;
+      }
+    }
+    /* v116 (presence heartbeat): the app's "the app is open"
+       ping — UNSIGNED (no sequence consumed, no outbox
+       contact), fired by the wiring about every 30 s while
+       foregrounded and on foreground/background transitions.
+       The server stamps the device registry's presence clock
+       + IP and answers the reset epoch, so the heartbeat is
+       also the most frequent epoch teacher. A dead
+       credential's 401 on this route still carries the epoch,
+       and learning it is the wiped device's wipe trigger.
+       Never throws; resolves the epoch seen, or null. */
+    function presence() {
+      var p = prefs();
+      if (!p.endpoint || !credentialed(p) || !deps.fetchFn) return Promise.resolve(null);
+      var base = String(p.endpoint || '').replace(/\/+$/, '');
+      return authHeaders({ type: 'presence' }, null, false).then(function (auth) {
+        return deps.fetchFn(base + '/api/devices/presence', { method: 'POST', headers: auth.headers, body: '{}' });
+      }).then(function (res) {
+        return readJsonSafe(res).then(function (j) {
+          if (j) learnEpoch(j.resetEpoch);
+          return j && typeof j.resetEpoch === 'number' ? j.resetEpoch : null;
+        });
+      }).catch(function () { return null; });
     }
 
     /* v102 (Chairman's order, 2026-11-30 10:43 — his own
@@ -2664,6 +3020,7 @@
         }
         if (res && res.status === 200) {
           var j = await readJsonSafe(res);
+          learnEpoch(j && j.resetEpoch); // v116: epoch teacher
           return { ok: true, message: 'Connected — this device is registered' + (j && j.label ? ' as "' + j.label + '"' : '') + ' and is not revoked.' };
         }
         if (res && res.status === 403) {
@@ -2712,6 +3069,12 @@
            owner surface (statusText, the Scan Sync card) reads
            both from here; nothing customer-facing changes. */
         build: deps.appVersion || null,
+        /* v116: the reset-epoch truth for the owner surface —
+           the epoch this device has adopted, and whether a
+           newer server epoch has made its local data stale
+           (the wiring wipes on that signal). */
+        resetEpoch: resetEpochLocal,
+        epochStale: epochStale,
         queuedKinds: visibleQueue().map(function (it) { return it && it.type ? it.type : 'unknown'; }),
         keyRejected: keyRejected, revoked: revoked, bankOwnedElsewhere: bankOwnedElsewhere || anyParkedItem(), seqDesync: seqDesync,
         blocked: blocked, blockedBiomId: blockedBiomId,
@@ -2801,6 +3164,12 @@
       tombstonesLoaded = false;
       reemit409 = {};
       persistTombstones(); // v100 (Part 6a): the persisted map is emptied with the engine
+      /* v116: a local wipe clears the stale latch (the fresh
+         world re-learns the epoch on its first contact) but
+         NOT the adopted epoch itself — the server's epoch is
+         not this device's to forget. */
+      epochStale = false;
+      epochNotified = false;
       lastSyncTs = 0;
       lastError = '';
       retryAttempt = 0;
@@ -2814,6 +3183,9 @@
     }
     return {
       noteScan: noteScan, noteProfile: noteProfile, flush: flush, pull: pull,
+      serverProfile: serverProfile,
+      assignProfile: assignProfile, noteAssignment: noteAssignment,
+      presence: presence, adoptEpoch: adoptEpoch, ensureEpoch: ensureEpoch,
       noteResearch: noteResearch, dropResearch: dropResearch,
       queueTombstones: queueTombstones, purgeProfile: purgeProfile, pendingItems: pendingItems,
       testConnection: testConnection,
@@ -3127,6 +3499,43 @@
        refusals), one meta row beside the versions. */
     loadBlockedIds: function () { return DB.getMeta('syncBlockedIds', {}); },
     saveBlockedIds: function (m) { return DB.setMeta('syncBlockedIds', m); },
+    /* v116: the reset epoch's persistence — one meta row
+       beside the versions, surviving exactly like they do.
+       hasLocalData answers from the people store (the epoch
+       rule: stale only matters when there is something to
+       wipe). onEpochReset runs the wiring's server-reset wipe
+       (applyServerReset, below the factory call).
+       onAssigned completes a pending number assignment: the
+       local profile is re-keyed from its temporary ID to the
+       server-assigned TSGB<n>, the enrol scan held on the
+       person is noted under the real ID, and the profile is
+       re-noted so any bank change since the assign core was
+       sealed lands as the next version. */
+    loadEpoch: function () { return DB.getMeta('syncResetEpoch', 0); },
+    saveEpoch: function (n) { return DB.setMeta('syncResetEpoch', n); },
+    hasLocalData: function () { return peopleCache.length > 0; },
+    onEpochReset: function (epoch) { applyServerReset(epoch); },
+    onAssigned: function (tempId, realId) {
+      DB.all('people').then(function (rows) {
+        var row = null;
+        (rows || []).forEach(function (r) { if (r && r.id === tempId) row = r; });
+        if (!row) return;
+        var held = row.pendingEnrol || null;
+        delete row.pendingEnrol;
+        delete row.pendingAssignment;
+        row.id = realId;
+        row.biomId = realId;
+        DB.remove('people', tempId).then(function () { return DB.put('people', row); }).then(function () {
+          var ix = peopleCache.findIndex(function (x) { return x.id === tempId; });
+          if (ix !== -1) peopleCache[ix] = row;
+          if (walletSessionId === tempId) walletSessionId = realId;
+          if (held && held.scan) { held.scan.biomId = realId; try { Sync.noteScan(held.scan, held.spoof || null, held.quality || null); } catch (e) {} }
+          Sync.noteProfile(row);
+          refreshAll();
+        }).catch(function () {});
+      }).catch(function () {});
+    },
+    onAssignRefused: function () { /* the profile stays local and unassigned; the next bank change re-notes the assignment */ },
     /* v62: the signing sequence is a device pref — it must
        survive restarts exactly, or every boot would desync. */
     getSeq: function () { var n = parseInt(syncPrefGet('biomSyncSeq'), 10); return isFinite(n) && n > 0 ? n : 0; },
@@ -6726,6 +7135,79 @@
   }
   /* ================= end G1 bank-quality module ================= */
 
+  /* ================= v114: EDCC ENCODER MIGRATION =================
+     The v114 EDCC encoder writes codes the previous encoder's
+     banks cannot be matched against (an old bank against a new
+     probe scores ~0.26, under the frozen 0.32 bar — a doomed
+     match, every time). Banks written before v114 carry no
+     encoder stamp, so an UNSTAMPED packed bank is a legacy bank
+     by definition. This mirrors the v55 PalmNet precedent
+     (B.palmnetNeedsScan / B.palmnetBankStale): a version stamp
+     on the bank, a pure legacy predicate, and a remedy that
+     re-banks under the current version instead of matching
+     against what cannot be read.
+     THE RULES:
+     - Every bank written from v114 on is stamped
+       palmProfile.encoderVersion = ENCODER_VERSION (enrolment,
+       the re-bank and re-registration paths, and this module's
+       re-capture replace). A Strengthen MERGE keeps the stamp
+       it already had — merged codes still include the old
+       templates, so a merge never earns a fresh stamp.
+     - A legacy bank NEVER grants entry and is never matched
+       against: openEntryScan refuses to start the scan and
+       routes to the re-capture below. No fallback, no
+       EDCC-only or neural-only entry off a legacy bank.
+     - The remedy is a RE-CAPTURE through the existing Strengthen
+       capture (openTopup mode 'encoder'), which REPLACES the
+       EDCC bank whole once the capture completes the normal
+       enrol-quality path (burst, liveness, spoof and quality
+       gates all run first, exactly as for any top-up). The
+       same-person guard still judges the capture: a pass, or a
+       failure on the EDCC leg ALONE (that leg is uncheckable by
+       construction — the stored codes belong to the previous
+       encoder), allows the replace; a hand-gate refusal or a
+       checked neural mismatch refuses, nothing is overwritten,
+       and the owner is offered the v53 typed-REPLACE
+       re-registration instead.
+     - The stamp lives on the palmProfile object itself, so it
+       is stored with the profile in IndexedDB/localStorage and
+       rides every DB.put -> Sync.noteProfile emit of that
+       profile. The sync record builder carries it additively
+       (biometrics.js syncProfileRecord, v114) and the API
+       whitelists it the same way, so the stamp survives the
+       server round-trip; on this device the local stamp
+       governs, and a pulled record is judged by the same
+       predicate — stamped current reads current, unstamped
+       reads legacy.) */
+  var ENCODER_VERSION = 'edcc-v114';
+  /* The ONE user-facing message for this migration (flagged in
+     the migration report): plain, short, no engine words. Shown
+     once, on the re-capture page the entry tap routes to. */
+  var ENCODER_RESCAN_MSG = 'Your palm needs one quick re-scan — please scan your palm once to update it.';
+  /* A bank is legacy when it holds EDCC templates and its stamp
+     is not the running encoder's (missing stamp = pre-v114). */
+  function encoderBankLegacy(profile) {
+    return !!(profile && typeof profile === 'object' &&
+      Array.isArray(profile.codes) && profile.codes.length > 0 &&
+      profile.encoderVersion !== ENCODER_VERSION);
+  }
+  function encoderStampProfile(profile) {
+    if (profile && typeof profile === 'object') profile.encoderVersion = ENCODER_VERSION;
+    return profile;
+  }
+  /* The re-capture replace decision, pure: 'replace' only when
+     the guard passed, or failed on the EDCC leg alone with the
+     neural leg never checked (the uncheckable-by-construction
+     case). Every checked mismatch — hand gate, or a neural leg
+     that ran and failed — is 'refuse': nothing is overwritten. */
+  function encoderRecaptureDecision(guard) {
+    if (!guard) return 'refuse';
+    if (guard.status === 'pass') return 'replace';
+    if (guard.status === 'fail' && !guard.handGate && guard.edccChecked && !guard.neuralChecked) return 'replace';
+    return 'refuse';
+  }
+  /* ================= end v114 encoder migration module ================= */
+
   /* One streamed frame, analysed: landmarks, openness, EDCC codes
      (aligned + mirror), texture/sharpness, and the palm pose used by
      passive liveness. Same frame-result shape the clip pipeline used.
@@ -8807,6 +9289,24 @@
   function advanceFrom(step) {
     finishEnrollment(step);
   }
+  /* v116 (SERVER-ASSIGNED NUMBERS — the Chairman's order,
+     2026-12-01): the v115 enrol guard is RETIRED here, by
+     design. It existed to check the ID a LOCAL counter was
+     about to mint (DB.nextSeq('biomSeq', 2841) — the counter
+     that started at 2841 on every device and caused the
+     two-device TSG-BIO-2841 collision). From v116 the app
+     mints NOTHING: the server assigns the account number
+     (TSGB<n> from 1) at the banking step, so there is no
+     candidate ID to check and no collision to guard against.
+     The protection the guard provided now lives where it
+     cannot be bypassed — the API's guards (a different-hand
+     write to a live profile is refused; a non-owner create
+     claim against a live profile is refused), which stand
+     untouched. Sync.serverProfile remains in the engine,
+     unused by enrolment, as the read-only lookup it always
+     was. Profiles that already exist locally keep their
+     existing IDs — the local biomSeq counter is legacy state
+     now, read by nothing in the enrol flow. */
   function finishEnrollment(fromStep) {
     function fail(html) {
       if ($('palmMsg')) $('palmMsg').innerHTML = html;
@@ -8820,28 +9320,68 @@
       return;
     }
     Cam.stop();
-    DB.nextSeq('biomSeq', 2841).then(function (seq) {
-      var person = {
-        id: 'TSG-BIO-' + seq,
-        name: enroll.details.name, phone: enroll.details.phone, type: enroll.details.type, store: enroll.details.store,
-        walletProvider: enroll.details.walletProvider, walletNumber: enroll.details.walletNumber,
-        limits: { perTx: enroll.details.limitPerTx || null, daily: enroll.details.limitDaily || null },
-        loyaltyPoints: 0,
-        // v42: registration also creates the person's demonstration
-        // wallet — the Biom ID is the wallet account, balance 0.
-        wallet: B.walletNew(),
-        palmProfile: enroll.palm || null,
-        enrolledAt: Date.now()
-      };
-      /* v85: the bankHealth mark — the ONE additive optional
-         field v85 wrote, only on a NEW enrolment whose bank
-         the self-check could not confirm (failed / skipped /
-         stopped). Display-only (B.personBankWeak); absent on
-         confirmed banks and on every pre-v85 record. v97: the
-         self-check is removed, so enrollBankWeak is never set
-         for new enrolments and this write never fires for
-         them; it remains for the pre-v97 records' shape. */
-      if (enrollBankWeak) person.bankHealth = enrollBankWeak;
+    /* v116: no pre-mint check remains — the server assigns
+       the number inside mintEnrolledPerson (see the v116 note
+       above enrolIdGuard's retirement). */
+    mintEnrolledPerson(fail);
+  }
+  function mintEnrolledPerson(fail) {
+    var person = {
+      id: '', // v116: assigned below — by the server, or a temporary pending ID
+      name: enroll.details.name, phone: enroll.details.phone, type: enroll.details.type, store: enroll.details.store,
+      walletProvider: enroll.details.walletProvider, walletNumber: enroll.details.walletNumber,
+      limits: { perTx: enroll.details.limitPerTx || null, daily: enroll.details.limitDaily || null },
+      loyaltyPoints: 0,
+      // v42: registration also creates the person's demonstration
+      // wallet — the Biom ID is the wallet account, balance 0.
+      wallet: B.walletNew(),
+      palmProfile: enroll.palm || null,
+      enrolledAt: Date.now()
+    };
+    /* v85: the bankHealth mark — the ONE additive optional
+       field v85 wrote, only on a NEW enrolment whose bank
+       the self-check could not confirm (failed / skipped /
+       stopped). Display-only (B.personBankWeak); absent on
+       confirmed banks and on every pre-v85 record. v97: the
+       self-check is removed, so enrollBankWeak is never set
+       for new enrolments and this write never fires for
+       them; it remains for the pre-v97 records' shape. */
+    if (enrollBankWeak) person.bankHealth = enrollBankWeak;
+    /* v116 (SERVER-ASSIGNED NUMBERS): the account number comes
+       from the server — Sync.assignProfile sends the banked
+       profile and the server stores it under the next TSGB<n>.
+       Only when the server cannot assign right now (offline,
+       not yet credentialed, sealing unavailable) does the
+       enrolment complete locally under a temporary
+       TSGB-PENDING-<n> ID with pendingAssignment set — never a
+       locally invented account number (that invention was the
+       v115 collision). The flush completes the assignment at
+       the first contact that can carry it and re-keys this
+       profile to the real number (the onAssigned dep). The
+       biomSeq counter is legacy state from here on. */
+    Sync.assignProfile(person).then(function (assigned) {
+      if (assigned && assigned.biomId) {
+        person.id = assigned.biomId;
+        return completeEnrolment(person, fail);
+      }
+      return DB.nextSeq('biomPendingSeq', 1).then(function (n) {
+        person.id = 'TSGB-PENDING-' + n;
+        person.pendingAssignment = true;
+        /* The enrol scan is HELD on the person, not noted: a
+           scan record cannot carry a temporary ID (the server
+           would store it under an ID that will never exist).
+           onAssigned notes it under the real number when the
+           assignment lands. */
+        person.pendingEnrol = { scan: { kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled',
+          edccScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.edccScore === 'number' ? enrollHoldout.edccScore : null,
+          palmnetScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.neuralScore === 'number' ? enrollHoldout.neuralScore : null } };
+        return completeEnrolment(person, fail);
+      });
+    }).catch(function () {
+      fail('<div class="error">Enrollment could not be completed on this device. Please try again.</div>');
+    });
+  }
+  function completeEnrolment(person, fail) {
       /* G1: the bank-quality record rides the new profile as an
          additive display-only field (same pattern as bankHealth
          above) and is also kept in the local-only store. It is
@@ -8859,16 +9399,25 @@
         if (PendingDeletes.has(person.id)) PendingDeletes.remove(person.id);
         // v56 Scan Sync: the new bank upserts and the enrol scan
         // record queues (no-ops when sync is off).
-        Sync.noteProfile(person);
-        /* v106 (Item 2): the Enrolled record carries the
-           within-burst holdout scores the enrolment was judged
-           by (enrollHoldout, computed at capture) — before v106
-           it carried none and stored null scores like the
-           Verified records did. Unchecked holdout = nulls, the
-           honest unmeasured shape. */
-        Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled',
-          edccScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.edccScore === 'number' ? enrollHoldout.edccScore : null,
-          palmnetScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.neuralScore === 'number' ? enrollHoldout.neuralScore : null });
+        /* v116: a pending-assignment enrolment notes its
+           ASSIGNMENT instead (the bank rides the assign item;
+           the enrol scan is held on the person — see
+           mintEnrolledPerson). An assigned enrolment keeps the
+           ordinary path exactly. */
+        if (person.pendingAssignment === true) {
+          Sync.noteAssignment(person);
+        } else {
+          Sync.noteProfile(person);
+          /* v106 (Item 2): the Enrolled record carries the
+             within-burst holdout scores the enrolment was judged
+             by (enrollHoldout, computed at capture) — before v106
+             it carried none and stored null scores like the
+             Verified records did. Unchecked holdout = nulls, the
+             honest unmeasured shape. */
+          Sync.noteScan({ kind: 'enrol', profileName: person.name, biomId: person.id, hand: B.palmProfileHand(person.palmProfile), result: 'Enrolled',
+            edccScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.edccScore === 'number' ? enrollHoldout.edccScore : null,
+            palmnetScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.neuralScore === 'number' ? enrollHoldout.neuralScore : null });
+        }
         /* v96: registration itself authenticated this palm (the
            enrolment burst and its banking checks), so the new
            wallet opens for its owner straight from the Done
@@ -8899,7 +9448,7 @@
            completes at banking (the v85 ruling) and the offer
            card below still routes to Strengthen. */
         $('enrollDoneBody').innerHTML =
-          '<b>Name:</b> ' + esc(person.name) + '<br><b>Biom ID:</b> ' + esc(person.id) + '<br>' +
+          '<b>Name:</b> ' + esc(person.name) + '<br><b>Biom ID:</b> ' + (person.pendingAssignment === true ? 'Assigned when this device is next online' : esc(person.id)) + '<br>' +
           '<b>Store:</b> ' + esc(person.store) + '<br>' +
           '<b>Palm:</b> ' + (person.palmProfile ? 'Enrolled' : 'Not enrolled') + '<br>' +
           '<b>Wallet:</b> ' + (person.walletProvider ? esc(person.walletProvider) + ' ' + esc(B.maskWalletNumber(person.walletNumber)) : 'Not linked') + '<br>' +
@@ -8949,8 +9498,7 @@
         // record is actually saved - never on a step, never early.
         Snd.chime();
         Snd.speak('Registration done successfully');
-      });
-    }).catch(function (e) { fail('<div class="error">Could not save enrollment on this device: ' + esc(e.message || e) + '</div>'); });
+      }).catch(function (e) { fail('<div class="error">Could not save enrollment on this device: ' + esc(e.message || e) + '</div>'); });
   }
   function fillStoreSelects() {
     ['enStore', 'termStore', 'wPayStore'].forEach(function (id) {
@@ -8983,6 +9531,13 @@
     }
     if (!err && !provider && walletRaw) err = 'Choose bKash or Nagad, or clear the wallet number.';
     if (err) { $('enrollDetailsError').innerHTML = '<div class="error">' + esc(err) + '</div>'; return; }
+    /* v116: no server check at the details step — the app no
+       longer mints an ID the server could already hold (the
+       number is server-assigned at banking; see the v116 note
+       at the enrol guard's retirement). */
+    proceedToPalmStep(name, provider, wallet);
+  });
+  function proceedToPalmStep(name, provider, wallet) {
     $('enrollDetailsError').innerHTML = '';
     enroll.palm = null;
     enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; enrolBankQuality = null; // v85: a fresh attempt carries no self-check state
@@ -9015,7 +9570,7 @@
        block carries state only — no instruction line inside
        it, in any state. The off state reads as the state. */
     $('palmStatus').textContent = 'Camera is off.';
-  });
+  }
 
   /* Palm enroll (v45): once a capture is started, the app
      watches the camera; the moment a sharp open palm passes
@@ -9407,7 +9962,7 @@
         settleCaptureReload();
       });
       function bankCapturedPalm() {
-      enroll.palm = { v: 4, format: B.PALMPRINT_FORMAT, codes: sel.codes, hand: capHand };
+      enroll.palm = { v: 4, format: B.PALMPRINT_FORMAT, codes: sel.codes, hand: capHand, encoderVersion: ENCODER_VERSION }; // v114: every newly written bank carries the encoder stamp
       // v47: bank PalmNet neural embeddings from the SAME frames
       // the EDCC burst banked (sel.picks are their indices into
       // res.results), so a new profile carries both template
@@ -10254,6 +10809,14 @@
   function loadWalletPeople() {
     return DB.all('people').then(function (people) { walletPeopleCache = people; return people; });
   }
+  /* v116: how a person's Biom ID reads on their own surfaces.
+     A profile still waiting for its server-assigned number
+     never shows the temporary TSGB-PENDING-<n> ID — it is an
+     internal key, not an account number. */
+  function biomIdDisplay(person) {
+    if (person && person.pendingAssignment === true) return 'Assigned when this device is next online';
+    return person ? person.id : '';
+  }
   function walletSessionPerson() {
     return walletPeopleCache.find(function (p) { return p.id === walletSessionId; }) || null;
   }
@@ -10352,9 +10915,22 @@
      A blocked profile never reaches this card: showWalletScan
      itself refuses blocked accounts (v79), and the picker
      routes blocked profiles to the view-only tap instead. */
+  /* v114: the encoder re-capture door — the existing Strengthen
+     capture in its 'encoder' mode (see openTopup). No new camera
+     flow, no new screen. */
+  function openEncoderRecapture(personId) { openTopup(personId, 'encoder'); }
   function openEntryScan(personId) {
     var person = walletPeopleCache.find(function (p) { return p.id === personId; });
     if (!person) return;
+    /* v114 ENCODER GATE: a legacy bank (unstamped / previous
+       encoder) is never matched against — the scan would be a
+       doomed loop against codes the current encoder cannot
+       read, and no fallback (EDCC-only, neural-only) may grant
+       entry off it. The tap routes to the one-off re-capture
+       instead, which carries the migration's one message. No
+       scan is started, no scan record is noted, no session is
+       set here. */
+    if (encoderBankLegacy(person.palmProfile)) { openEncoderRecapture(personId); return; }
     showWalletScan({
       title: 'Palm Scan to Enter',
       syncKind: 'verify',
@@ -11224,7 +11800,9 @@
           try { blocked = !!Sync.isBlocked(p.id) || (Sync.state().blocked && Sync.state().blockedBiomId === p.id); } catch (e) { blocked = false; }
           var sub = blocked
             ? 'Blocked — tap to view your wallet (view only)'
-            : 'Tap, then scan your palm to enter' + (hand ? ' · ' + (hand === 'left' ? 'Left' : 'Right') + ' palm registered' : '');
+            : encoderBankLegacy(p.palmProfile)
+              ? 'Palm re-scan needed — tap to re-scan your palm'
+              : 'Tap, then scan your palm to enter' + (hand ? ' · ' + (hand === 'left' ? 'Left' : 'Right') + ' palm registered' : '');
           return '<button class="profilecard" data-open-wallet="' + esc(p.id) + '" data-blocked="' + (blocked ? '1' : '') + '"><span class="pc-name">' + esc(p.name) + '</span><span class="pc-id">' + esc(p.id) + '</span><span class="pc-sub">' + esc(sub) + '</span></button>';
         }).join('')
       : '<p class="sub" style="margin:0">' + (people.some(function (p) { return B.palmprintProfileFormat(p.palmProfile) === 'legacy'; })
@@ -12261,7 +12839,7 @@
     var hand = B.palmProfileHand(p.palmProfile);
     $('registryDetailName').textContent = p.name;
     $('registryDetailBody').innerHTML =
-      '<b>Biom ID:</b> ' + esc(p.id) + '<br>' +
+      '<b>Biom ID:</b> ' + esc(biomIdDisplay(p)) + '<br>' +
       '<b>Phone:</b> ' + esc(p.phone || '') + '<br>' +
       '<b>Type / Store:</b> ' + esc(p.type || '') + ' / ' + esc(p.store || '') + '<br>' +
       '<b>Palm:</b> ' + (personHasMethod(p) ? 'Enrolled' + (hand ? ' — ' + (hand === 'left' ? 'Left' : 'Right') + ' palm' : '') : 'Not enrolled') + '<br>' +
@@ -12335,6 +12913,11 @@
   var recoveryPersonId = null;
   var recoveryVia = null;
   var reregPerson = null;
+  /* v114: the profile whose capture was launched as an encoder
+     re-capture (openTopup mode 'encoder'), or null. Set only by
+     that launch, cleared by every other openTopup launch — the
+     recoveryPersonId discipline, one field over. */
+  var encoderRecapturePersonId = null;
   function openRecoveryTopup(personId) { openTopup(personId, 'angles', true); }
   function openTopup(personId, mode, viaRecovery) {
     // v53: every ordinary entry (Registry, My Account, Neural
@@ -12346,6 +12929,7 @@
     recoveryPersonId = viaRecovery ? personId : null;
     recoveryVia = viaRecovery ? 'wallet' : null;
     reregPerson = null;
+    encoderRecapturePersonId = null; // v114: only the 'encoder' launch below re-sets this, inside the record load
     if ($('topRereg')) $('topRereg').classList.add('hidden');
     /* v64 (Seat 1 C-1): the Back label and destination are face-aware —
        this page is reachable from My Account in customer mode, where
@@ -12393,6 +12977,16 @@
       // CURRENT-stamp bank (needsScan false) grants nothing.
       var neuralStaleGrant = topupMode === 'neural' && B.palmnetNeedsScan(person.palmProfile);
       if (neuralStaleGrant) { recoveryPersonId = personId; recoveryVia = 'neural'; }
+      /* v114: the encoder re-capture grant — the same shape as
+         the v55 grant above. It applies only when this launch
+         is the encoder re-capture AND the bank is still legacy
+         at launch; it arms the replace decision in
+         runTopupCapture and, if the guard refuses on checked
+         evidence, the typed-REPLACE re-registration offer. An
+         ordinary Strengthen / Neural launch on the same legacy
+         bank gains neither. */
+      var encoderGrant = mode === 'encoder' && encoderBankLegacy(person.palmProfile);
+      if (encoderGrant) { recoveryPersonId = personId; recoveryVia = 'encoder'; encoderRecapturePersonId = personId; }
       go('topup');
       if ($('topTitle')) $('topTitle').textContent = topupMode === 'neural' ? 'Neural Scan — add PalmNet embeddings' : 'Add Angles — widen a palm profile';
       if ($('topSub')) $('topSub').textContent = topupMode === 'neural'
@@ -12415,6 +13009,8 @@
         $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id) + '<br><span style="color:var(--muted)">Neural scan: this palm is enrolled for the EDCC matcher, and it does hold PalmNet neural embeddings — but they were banked by the previous model (' + esc(B.palmnetProfileModelId(person.palmProfile) || 'unstamped') + '), and embeddings from different models cannot be compared, so this profile currently verifies EDCC-only. One burst banks fresh neural embeddings under the current model (' + esc(B.PALMNET_MODEL_ID) + ') for the same palm; the EDCC templates, Biom ID, wallet and points do not change. Before anything is banked, the burst is checked against the palm already banked for this profile — the EDCC side of that check can run, the neural side cannot (the stored bank belongs to the previous model). A different palm is refused and nothing is added.</span>';
       } else if (topupMode === 'neural') {
         $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id) + '<br><span style="color:var(--muted)">Neural scan: this palm is enrolled for the EDCC matcher but has no PalmNet neural embeddings yet, so it verifies EDCC-only. One burst banks neural embeddings for the same palm; the EDCC templates, Biom ID, wallet and points do not change. Before anything is banked, the burst is checked against the palm already banked for this profile — a different palm is refused and nothing is added.</span>';
+      } else if (encoderGrant) {
+        $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id) + '<br><span style="color:var(--muted)">Re-scan: one burst replaces this palm\'s stored templates with fresh ones from the palm you show now. Your Biom ID, wallet and balance do not change. The capture must pass the usual checks first — a capture that does not complete changes nothing.</span>';
       } else if (fmt === 'legacy') {
         $('topWho').innerHTML = '<b>' + esc(person.name) + '</b> — ' + esc(person.id) + '<br><span style="color:var(--muted)">Palm re-scan needed: this palm was enrolled in the previous template format, which the current packed matcher cannot read. One burst re-banks it in the current format; the old codes stay archived in this record, and nothing else about this person changes. Honest limit: because the old templates cannot be read, this re-scan cannot check the presented palm against them — it banks the palm that is presented, so only run it with this person\'s own palm.</span>';
       } else {
@@ -12423,6 +13019,13 @@
       $('topMsg').innerHTML = '';
       if (viaRecovery) $('topMsg').innerHTML = '<div class="notice">You came here from My Account → Palm Identity (Re-register this palm). This guided capture tries to add angles to ' + esc(person.name) + '\'s stored palm under the usual safety check. If the check refuses — because the stored templates are the ones failing — you will be offered a confirmed re-registration instead.</div>';
       if (neuralStaleGrant && B.palmnetBankStale(person.palmProfile)) $('topMsg').innerHTML = '<div class="notice">This profile\'s stored PalmNet bank belongs to the previous model, so the safety check cannot compare this capture against it — the check judges on the EDCC templates alone. If the check refuses for that reason, you will be offered a confirmed re-registration instead: a fresh enrolment under the current model restores full EDCC + PalmNet verify.</div>';
+      /* v114: the migration's ONE message, shown here — on the
+         page the entry tap routed to, before the camera starts. */
+      if (encoderGrant) $('topMsg').innerHTML = '<div class="notice">' + ENCODER_RESCAN_MSG + '</div>';
+      if (encoderGrant && !FaceMode.isOwner()) {
+        if ($('topTitle')) $('topTitle').textContent = 'Re-scan Your Palm';
+        if ($('topSub')) $('topSub').textContent = 'One quick scan updates your palm. Your Biom ID, wallet and balance do not change.';
+      }
       /* Fresh design (2026-11-29): the Strengthen surface also
          opens with the camera OFF — Start Camera turns it on,
          Run Guided Capture starts the burst (v58 rule). */
@@ -12529,6 +13132,22 @@
           // scoring (the twin cannot bank the other hand in).
           var captureHand = B.palmConsensusHand(res.results.map(function (r) { return r.hand; }));
           var guard = B.bankingGuardCheck(person.palmProfile, { edccProbes: candProbes, neuralEmbeddings: good, hand: captureHand });
+          /* v114 ENCODER RE-CAPTURE: this capture was launched
+             as the one-off re-scan for a legacy bank, and the
+             decision (encoderRecaptureDecision) allows the
+             replace — the guard passed, or its EDCC leg alone
+             failed, which on a previous-encoder bank is the
+             uncheckable case, not evidence against the owner.
+             The bank is REPLACED whole (never merged into: the
+             old codes must not survive into the new bank) and
+             stamped with the current encoder version. A
+             'refuse' decision falls through to the ordinary
+             guard-refusal path below — nothing is overwritten,
+             and the encoder grant makes that refusal offer the
+             typed-REPLACE re-registration. */
+          if (encoderRecapturePersonId && encoderRecapturePersonId === person.id && encoderBankLegacy(person.palmProfile) && encoderRecaptureDecision(guard) === 'replace') {
+            return bankEncoderRecapture(person, res, good, captureHand, guard, captureMs);
+          }
           if (guard.status === 'fail') {
             DB.put('logs', { ts: Date.now(), personId: person.id, personName: person.name, store: '', method: 'palm', measured: 'Banking refused by the v49 same-person guard: the captured palm did not verify against this profile (EDCC ' + (guard.edccChecked ? guard.edccScore.toFixed(3) : 'not checkable') + ', PalmNet ' + (guard.neuralChecked ? guard.neuralScore.toFixed(3) : 'not checkable') + '). Nothing was banked.' + (guard.handGate ? ' Hand gate: the captured palm is the ' + guard.probeHand + ' hand; this profile recorded the ' + guard.profileHand + ' hand — the other hand is a different identity.' : ''), result: 'Banking Refused — Palm Mismatch' });
             Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: guard.probeHand || null, edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null, result: 'Banking Refused — Palm Mismatch' });
@@ -12569,7 +13188,9 @@
               reregPerson = person;
               var reregWhy = recoveryVia === 'neural'
                 ? 'The safety check could not pass this capture: this profile\'s stored PalmNet bank was banked by the previous model, so the neural check cannot run on it at all, and the EDCC templates alone did not pass. If you are ' + esc(person.name) + ' and this is your own palm, you can re-register it: a fresh guided enrolment replaces this profile\'s palm bank — EDCC and PalmNet together — under the current model, which restores full verify. Nothing else about the profile changes.'
-                : 'The safety check compares the captured palm against the templates already stored — and those stored templates are the ones that are failing. If you are ' + esc(person.name) + ' and this is your own palm, you can re-register it: a fresh guided enrolment replaces this profile\'s palm bank. Nothing else about the profile changes.';
+                : recoveryVia === 'encoder'
+                  ? 'The safety check could not confirm this capture for this profile, and a bank from the previous encoder cannot be added to — it can only be replaced by a fresh enrolment. If you are ' + esc(person.name) + ' and this is your own palm, you can re-register it: a fresh guided enrolment replaces this profile\'s palm bank under the current encoder, which restores full verify. Nothing else about the profile changes.'
+                  : 'The safety check compares the captured palm against the templates already stored — and those stored templates are the ones that are failing. If you are ' + esc(person.name) + ' and this is your own palm, you can re-register it: a fresh guided enrolment replaces this profile\'s palm bank. Nothing else about the profile changes.';
               $('topMsg').innerHTML += '<div class="diagpanel"><div class="diagtitle">This profile cannot be strengthened this way</div>' +
                 '<div class="diagrow">' + reregWhy + '</div>' +
                 '<button class="btn danger" id="topReregOpen" style="margin-top:10px">Re-register this palm</button></div>';
@@ -12640,7 +13261,7 @@
             // replaces carried no hand — its codes were
             // unscorable, so this capture is the first hand
             // evidence the profile has).
-            var reProfile = { v: 4, format: B.PALMPRINT_FORMAT, codes: merged.codes, hand: captureHand };
+            var reProfile = { v: 4, format: B.PALMPRINT_FORMAT, codes: merged.codes, hand: captureHand, encoderVersion: ENCODER_VERSION }; // v114: a re-bank is a fresh bank — it earns the current stamp
             if (person.palmProfile.legacyCodes) reProfile.legacyCodes = person.palmProfile.legacyCodes;
             if (merged.poses.some(function (d) { return !!d; })) reProfile.poses = merged.poses;
             if (nMerge.neural) reProfile.neural = nMerge.neural;
@@ -12687,6 +13308,12 @@
             });
           }
           var profile = { v: 4, format: B.PALMPRINT_FORMAT, codes: merged.codes };
+          /* v114: a Strengthen MERGE keeps whatever encoder
+             stamp the bank already had — the merged codes still
+             include the previously banked templates, so a merge
+             never earns a fresh stamp (a legacy bank stays
+             legacy until a re-capture replaces it whole). */
+          if (person.palmProfile.encoderVersion) profile.encoderVersion = person.palmProfile.encoderVersion;
           if (merged.poses.some(function (d) { return !!d; })) profile.poses = merged.poses;
           if (person.palmProfile.legacyCodes) profile.legacyCodes = person.palmProfile.legacyCodes;
           if (nMerge.neural) profile.neural = nMerge.neural;
@@ -12826,6 +13453,45 @@
       });
     });
   }
+  /* v114: bank the encoder re-capture — REPLACE the legacy EDCC
+     bank whole with this burst's templates and stamp the current
+     encoder version. Called from runTopupCapture ONLY after the
+     capture has completed the normal enrol-quality path (burst,
+     liveness, spoof and quality gates) and the guard decision
+     allowed the replace. The enrol-quality bar for banking is
+     the same one enrolment uses: B.selectPalmprintBurstCodes
+     must yield its templates, or nothing is written. The neural
+     bank is a separate versioning axis (the PalmNet model did
+     not change): this burst's embeddings merge into it as any
+     Strengthen capture's do, and an existing neural bank is
+     kept when this burst produced none. Only palmProfile
+     changes — Biom ID, wallet, balance, statement, linked
+     accounts, limits and points ride the same person record. */
+  function bankEncoderRecapture(person, res, good, captureHand, guard, captureMs) {
+    var sel = B.selectPalmprintBurstCodes(res.results);
+    if (!sel) {
+      $('topMsg').innerHTML = '<div class="error">The burst did not bank enough usable templates — three time-spaced sharp templates are needed. Nothing was changed. Run it again and hold the palm steady.</div>';
+      return;
+    }
+    var nMerge = good.length
+      ? B.mergePalmnetEmbeddings(person.palmProfile.neural || null, good)
+      : { neural: person.palmProfile.neural || null, added: 0, skipped: 0, total: 0, changed: false };
+    var profile = { v: 4, format: B.PALMPRINT_FORMAT, codes: sel.codes, hand: captureHand || B.palmProfileHand(person.palmProfile), encoderVersion: ENCODER_VERSION };
+    if (person.palmProfile.legacyCodes) profile.legacyCodes = person.palmProfile.legacyCodes;
+    if (nMerge.neural) profile.neural = nMerge.neural;
+    var updated = Object.assign({}, person, { palmProfile: profile });
+    if (updated.bankHealth) delete updated.bankHealth; // v85 pattern: a freshly replaced bank is not the old unconfirmed one
+    encoderRecapturePersonId = null;
+    recoveryPersonId = null;
+    recoveryVia = null;
+    return DB.put('people', updated).then(function () {
+      Sync.noteProfile(updated);
+      Sync.noteScan({ kind: 'topup', durationMs: captureMs, profileName: person.name, biomId: person.id, hand: B.palmProfileHand(updated.palmProfile), result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null });
+      $('topMsg').innerHTML = '<div class="success">Palm updated for ' + esc(person.name) + ': your palm was re-scanned and your wallet will open as normal from now on. Biom ID, wallet, balance, statement, linked accounts and points are untouched.</div>';
+      Snd.chime();
+      Snd.speak('Palm updated');
+    });
+  }
   function bankReRegistration(person, res1, res2) {
     var results = (res1.results || []).concat(res2.results || []);
     // Only complete frames bank: the whole point of the remedy
@@ -12849,7 +13515,7 @@
     PalmNet.embedRois(neuralCandidateRois(complete)).then(function (embs) {
       var good = (embs || []).filter(function (e) { return !!e; });
       var bank = good.length ? B.palmnetBankFromEmbeddings(good) : null;
-      var profile = { v: 4, format: B.PALMPRINT_FORMAT, codes: codes, hand: hand };
+      var profile = { v: 4, format: B.PALMPRINT_FORMAT, codes: codes, hand: hand, encoderVersion: ENCODER_VERSION }; // v114: a re-registration banks fresh codes — it earns the current stamp
       if (poses.some(function (d) { return !!d; })) profile.poses = poses;
       if (bank) profile.neural = bank;
       if (person.palmProfile && person.palmProfile.legacyCodes) profile.legacyCodes = person.palmProfile.legacyCodes;
@@ -13394,6 +14060,40 @@
   }
   wirePayWalletLink();
 
+  /* v116 (RESET EPOCH — the Chairman's master-reset
+     propagation, 2026-12-01): the engine calls this (via the
+     onEpochReset dep) the moment any server contact reports
+     an epoch newer than this device's while it holds local
+     data. The server side of that world is already gone —
+     profiles, banks, scans, credentials — so the device
+     completes the reset locally: EVERY local BIOM store is
+     wiped (people, transactions, logs, and every sync meta
+     row — outbox, versions, tombstones, blocked set, pending
+     deletes), the sync credential prefs are cleared (the
+     credential is dead server-side; the fresh registration
+     flow bootstraps a new one from the shared key), the new
+     epoch is adopted into the fresh store so the wipe fires
+     exactly once, and the app reloads into the first-run
+     flow. The vault key survives, exactly as in every other
+     wipe: it is not biometric data and a saved recovery
+     sheet stays valid. Silent by design — no customer ever
+     sees sync machinery (the automatic-sync rule); in
+     development this is the expected fresh start after a
+     dashboard master reset. */
+  var serverResetWiping = false;
+  function applyServerReset(epoch) {
+    if (serverResetWiping) return;
+    serverResetWiping = true;
+    try { localStorage.removeItem('biomPendingDeletesV1'); } catch (e) {}
+    ['biomSyncEndpoint', 'biomSyncDeviceKey', 'biomSyncLabel', 'biomSyncOn', 'biomSyncDeviceId', 'biomSyncDeviceSecret', 'biomSyncSeq'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+    DB.clearAll().then(function () {
+      Sync.reset();
+      Sync.adoptEpoch(epoch);
+      try { localStorage.setItem(DV_KEY, APP_DATA_VERSION); } catch (e) {}
+      try { localStorage.setItem(DBV_KEY, APP_DATA_VERSION); } catch (e) {}
+      location.reload();
+    }).catch(function () { location.reload(); });
+  }
   function wireWipeData() {
     var btn = $('wipeDataBtn');
     if (!btn) return;
@@ -13648,6 +14348,35 @@
       } catch (e) {}
     } // v100: and on return to the app
   });
+  /* v116 (presence heartbeat): while the app is open and
+     foregrounded, a lightweight authenticated ping about
+     every 30 s tells the server this device is here — the
+     dashboard's Online state and last-seen IP read it. The
+     ping consumes no sequence and touches no outbox
+     (Sync.presence). It fires when the app opens, on every
+     foreground return, and best-effort when the app
+     backgrounds or closes (a final ping, so the dashboard's
+     last-seen time is the leaving time rather than the last
+     interval tick). Silent by design — no customer ever sees
+     presence machinery (the automatic-sync rule). */
+  (function wirePresenceHeartbeat() {
+    var timer = null;
+    function ping() { try { Sync.presence(); } catch (e) {} }
+    function start() {
+      if (timer) return;
+      ping();
+      timer = setInterval(ping, 30000);
+    }
+    function stop() {
+      if (timer) { clearInterval(timer); timer = null; }
+      ping(); // best-effort leaving ping — never awaited
+    }
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stop(); else start();
+    });
+    window.addEventListener('pagehide', function () { ping(); });
+  })();
   /* v81: research-mode controls — the consent overlay's two
      answers and the standing Settings / More toggles all land
      in researchSetConsent, the one place the choice changes. */
@@ -15019,7 +15748,12 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
            flush and the pull, so a re-registered ID's new bank
            never races its own stale purge (the enrolment path
            also cancels a pending purge for its ID outright). */
-        return PendingDeletes.flush().then(function () { return Sync.revive(); }).then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
+        /* v116: the local reset epoch loads FIRST in the boot
+           chain — every teacher below (flush acks, the pull,
+           the heartbeat) compares against it, and a stale
+           verdict must be able to land before the wallet is
+           used. */
+        return Sync.ensureEpoch().then(function () { return PendingDeletes.flush(); }).then(function () { return Sync.revive(); }).then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
       });
     })
     .catch(function () { dropBootSplash(); }); // v75: fail-open — a boot error must never leave the splash up (the 6 s watchdog above is the second backstop)

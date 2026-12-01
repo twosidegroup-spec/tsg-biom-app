@@ -595,8 +595,11 @@
      knows no palm region exists in this frame, so grid evidence is
      not measurable and cannot convict. (2) BEZEL - the device's
      rectangular frame produces long straight edges spanning the frame
-     in both orientations - and (3) GLASS GLARE stay whole-frame: they
-     describe the presenting device, not scene texture.
+     in both orientations - stays whole-frame: it describes the
+     presenting device, not scene texture. (3) GLASS GLARE was
+     whole-frame until L1 (STAGED delta, upgrade programme
+     2026-12-01, P2): it is now measured over the palm hull when the
+     region carries one, for the reason recorded at the term itself.
      v40: when the region carries a palm HULL (palmHullRegionPx —
      the app's path from v40), two more defences apply. (i) HULL
      MASKING: only blocks whose CENTRE falls inside the eroded
@@ -616,10 +619,13 @@
      quartile, but it can no longer convict on grid alone. The
      grid + glare rule (a second, whole-frame physical signal) and
      the bezel rule are unchanged, as are all bars.
+     L1 (STAGED, see the note at the glare term): the glare term is
+     now hull-scoped when a hull is present; the grid + glare rule
+     itself, its bars and the bezel rule are unchanged.
      Heuristic by design: Field Test Mode exists to measure its
      real-world rejection rate. */
   function screenSpoofCheck(gray, w, h, region) {
-    var none = { spoof: false, score: 0, reasons: [], moire: 0, flatMoire: 0, flatCoherence: 0, bezel: false, glare: 0, checked: false, gridScoped: region !== undefined, gridBlocks: 0, gridHull: false, gridCoverage: null, gridPositives: 0 };
+    var none = { spoof: false, score: 0, reasons: [], moire: 0, flatMoire: 0, flatCoherence: 0, bezel: false, glare: 0, glareScoped: false, glareBlocks: 0, checked: false, gridScoped: region !== undefined, gridBlocks: 0, gridHull: false, gridCoverage: null, gridPositives: 0 };
     if (!gray || !w || !h || gray.length < w * h || w < 48 || h < 48) return none;
     // Global strong-alternation density (informational).
     var strong = 0, altern = 0, prevSign = 0;
@@ -644,6 +650,21 @@
     // or a region holding fewer than 4 blocks yields no grid evidence
     // at all: flatMoire and flatCoherence stay 0 and the grid rules
     // below cannot fire on this frame.
+    // L1 (STAGED delta, upgrade programme 2026-12-01, P2): the GLARE
+    // term further below is scoped to the palm hull by the same
+    // centre-membership rule, when the region carries a hull. The
+    // v111 low-light rig measured the whole-frame term at 0.57 on
+    // genuine backlit captures while the palm hull itself read
+    // 0.000 - every point of the signal came from the bright
+    // surround, so the grid + glare conviction branch could be
+    // armed by the room behind the hand. Scoped, the term fires
+    // only when the PALM ITSELF shows flat saturation (a presenting
+    // screen's actual signature). Calls without a hull (legacy
+    // whole-frame, box region, null region) keep the whole-frame
+    // glare exactly as before; the bezel term stays whole-frame by
+    // design (L2). No bar or threshold moves: the 0.05 glare line,
+    // the 0.20 / 0.35 / 0.62 grid bars and the coverage gate are
+    // all unchanged.
     // v40: a region carrying a hull (palmHullRegionPx) switches the
     // membership test: a block is a candidate iff its CENTRE falls
     // inside the eroded palm hull. Blocks centred outside the hull
@@ -806,8 +827,16 @@
     }
     var bezel = spike(true) && spike(false);
     // (3) Glare: share of 8x8 blocks that are flat AND near-saturated.
+    // L1 (STAGED): when the region carries a palm hull, only blocks
+    // whose CENTRE falls inside the hull are counted - the same
+    // membership rule the grid term uses - so the share describes
+    // the palm, not the frame. A hull holding no 8x8 block centre
+    // yields no glare evidence (glare 0), exactly as a region
+    // holding fewer than 4 grid blocks yields no grid evidence.
+    // Without a hull the whole frame is counted, as before.
     var blocks = 0, flatBright = 0;
     for (var by = 0; by + 8 <= h; by += 8) for (var bx = 0; bx + 8 <= w; bx += 8) {
+      if (hullPts && !pointInConvexHullPx(bx + 4, by + 4, hullPts)) continue;
       var mn = 255, mx = 0, sm = 0;
       for (var yy2 = 0; yy2 < 8; yy2++) for (var xx2 = 0; xx2 < 8; xx2++) {
         var v = gray[(by + yy2) * w + (bx + xx2)];
@@ -820,7 +849,7 @@
     var reasons = [];
     if (bezel) reasons.push('rectangular device bezel edges detected around the hand');
     if (flatMoire >= 0.20 && flatCoherence >= 0.35) reasons.push('periodic screen pixel-grid pattern detected in the ' + (region !== undefined ? 'palm region' : 'flat regions') + ' of the frame (density ' + flatMoire.toFixed(2) + ', grid coherence ' + flatCoherence.toFixed(2) + ')');
-    if (glare > 0.05) reasons.push('flat specular glass glare detected (' + Math.round(glare * 100) + '% of frame)');
+    if (glare > 0.05) reasons.push('flat specular glass glare detected (' + Math.round(glare * 100) + (hullPts ? '% of palm)' : '% of frame)'));
     // v32: the grid-ALONE bar rises 0.50 -> 0.62. Measured on the
     // user's phone (2026-11-20): his REAL hand at a real terminal was
     // spoof-rejected with grid coherences 0.52-0.59 (density
@@ -840,7 +869,7 @@
     var gridAlone = flatMoire >= 0.20 && flatCoherence >= 0.62 && (gridCoverage === null || gridCoverage >= 0.60);
     var spoof = bezel || gridAlone || (flatMoire >= 0.20 && flatCoherence >= 0.35 && glare > 0.05);
     var score = Math.max(bezel ? 0.9 : 0, flatMoire >= 0.20 ? Math.min(1, flatCoherence / 0.5) : flatCoherence * 0.5, Math.min(1, glare / 0.12));
-    return { spoof: spoof, score: spoof ? Math.max(score, 0.6) : score, reasons: reasons, moire: moire, flatMoire: flatMoire, flatCoherence: flatCoherence, bezel: bezel, glare: glare, checked: true, gridScoped: region !== undefined, gridBlocks: blocksIdx.length, gridHull: !!hullPts, gridCoverage: gridCoverage, gridPositives: gridPositives };
+    return { spoof: spoof, score: spoof ? Math.max(score, 0.6) : score, reasons: reasons, moire: moire, flatMoire: flatMoire, flatCoherence: flatCoherence, bezel: bezel, glare: glare, glareScoped: !!hullPts, glareBlocks: blocks, checked: true, gridScoped: region !== undefined, gridBlocks: blocksIdx.length, gridHull: !!hullPts, gridCoverage: gridCoverage, gridPositives: gridPositives };
   }
 
   /* v36: one entry per distinct reason KIND. The tracker concatenates
@@ -1261,7 +1290,22 @@
     // enrolment and verification stay self-consistent. Square
     // inputs only — the non-square fingerprint path never calls
     // this encoder.
-    var src = (w === h) ? palmprintNormaliseRoi(gray, w, h) : gray;
+    /* P4 STAGED DELTA 1 of 2 (2026-12-01, NOT pushed — see
+       p4-engine-audit/P4-RESULTS.md): the v45 CLAHE/flattening call
+       is REMOVED from the encode path. palmprintNormaliseRoi's
+       tile grid is fixed to the image, so a translated ROI's code
+       is not a translation of the aligned code — which silently
+       defeated the matcher's translation search and cost genuine
+       score even aligned (P4 rigs: pixel-shift battery 14/126 ->
+       121/126 with both deltas; render-shift battery 26/126 ->
+       126/126; aligned sims +0.03..0.05). This restores the
+       2026-11-20 measured position (that experiment rejected this
+       recipe on genuine-score grounds; the EDCC Laplacian already
+       suppresses smooth illumination fields). CONSEQUENCE: codes
+       change — existing CLAHE-era banks cannot be read by this
+       encoder and would need the v45-style one-time re-scan. That
+       migration is the Chairman's ruling, NOT taken here. */
+    var src = gray;
     var img = resizeGrayBilinear(src, w, h, size);
     var enhanced = palmprintEnhance(img, size);
     var kernels = palmprintKernels();
@@ -1471,7 +1515,16 @@
   var PALMPRINT_PACK_WORDS_PER_ROW = PALMPRINT_SIZE / 32; // 2 at size 64
   var PALMPRINT_PACK_WORDS = PALMPRINT_PACK_PLANES * PALMPRINT_SIZE * PALMPRINT_PACK_WORDS_PER_ROW; // 640
   var PALMPRINT_PACK_LEN = PALMPRINT_PACK_WORDS * 4; // 2560 serialised bytes
-  var PALMPRINT_SHIFTS5 = [[0, 0], [0, -2], [0, 2], [-2, 0], [2, 0]];
+  /* P4 STAGED DELTA 2 of 2 (2026-12-01, NOT pushed): the matcher
+     evaluates the FULL 25 translations (PALMPRINT_SHIFT_ORDER —
+     every (dx, dy) in -2..2, centre-out), restoring the pre-v45
+     search the v45 spec cut to 5 axis points. Alone it buys little
+     (14/126 -> 15/126 on the pixel-shift battery) because Delta 1's
+     CLAHE made codes non-translations; together they restore the
+     translation tolerance the pipeline was designed around. Bar,
+     early-exit rule and per-shift scorer unchanged. The variable
+     keeps its historical name (the worker source serialises it). */
+  var PALMPRINT_SHIFTS5 = PALMPRINT_SHIFT_ORDER.slice();
   /* Spec section 1.3 quality-gate numbers, verbatim: reject a
      patch whose mean brightness is under 45, or with more than
      15% of pixels blown past 245. The blur bar is the app's own
@@ -5458,6 +5511,13 @@ function createTsgPalmEngine() {
     /* Additive (v74): the phone rides only when the person
        carries one, for the dashboard person detail. */
     if (typeof person.phone === 'string' && person.phone.trim() !== '') rec.phone = person.phone;
+    /* Additive (v114): the EDCC encoder stamp rides only when
+       the bank carries one, so pre-v114 emits stay byte-identical.
+       A server record's stamp is judged by the same legacy
+       predicate as a local bank (app.js encoderBankLegacy), so a
+       bank that arrives stamped current is never misread as
+       legacy, and an unstamped one always is. */
+    if (typeof prof.encoderVersion === 'string' && prof.encoderVersion !== '') rec.encoderVersion = prof.encoderVersion;
     /* Additive (v78): the wallet + pay mirrors for the dashboard
        dossier, shaped exactly as the API whitelists them (see
        the v78 block above syncProfileRecord). They ride only

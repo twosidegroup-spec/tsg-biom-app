@@ -57,17 +57,27 @@ const buildTxt = fs.readFileSync(path.join(__dirname, '..', 'build.txt'), 'utf8'
 const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'));
 const engineWwwSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'biometrics.js'));
 
-check('VERSION app, shell and chain agree at v95 data / v113 shell',
+check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp)',
   appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v113' &&
-  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
-  buildTxt === 'v113');
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116' &&
+  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
+  buildTxt === 'v116');
 
-const FROZEN = '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd';
-check('ENGINE FROZEN biometrics.js is byte-identical to the frozen build (both copies)',
+/* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
+   root reference moves from the pre-v114 frozen build
+   (666256b7...) to the v114 combined engine (002eb24c...) — the
+   L1 + P4 deltas proven in the round's ENGINE-RESULTS plus the
+   additive encoderVersion sync field. The www copy stays at the
+   pre-v114 build BY THE STANDING DECLINE (www/biometrics.js is
+   never staged or pushed; it is left exactly as it is), so the
+   two copies are now pinned to their separate expected states —
+   neither may drift silently. */
+const FROZEN = '002eb24cf0ee799f1ca713b8744394128fa48a91951a2f4190773f1633976a89';
+const FROZEN_WWW = '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd';
+check('ENGINE FROZEN biometrics.js is byte-identical to the v114 combined engine (root; www pinned to its standing-decline state)',
   crypto.createHash('sha256').update(engineSrc).digest('hex') === FROZEN &&
-  crypto.createHash('sha256').update(engineWwwSrc).digest('hex') === FROZEN);
+  crypto.createHash('sha256').update(engineWwwSrc).digest('hex') === FROZEN_WWW);
 
 /* ---------- the v111 module, extracted and driven ---------- */
 const blockStart = appSrc.indexOf('/* ================= v111: low-light capture conditioning');

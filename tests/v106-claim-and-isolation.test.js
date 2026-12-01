@@ -55,7 +55,13 @@ function item2Pins() {
     appSrc.indexOf("edccScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.edccScore === 'number' ? enrollHoldout.edccScore : null") !== -1 &&
     appSrc.indexOf("palmnetScore: enrollHoldout && enrollHoldout.checked && typeof enrollHoldout.neuralScore === 'number' ? enrollHoldout.neuralScore : null") !== -1);
   const banked = appSrc.split("result: 'Banked', edccScore: guard.edccChecked ? guard.edccScore : null, palmnetScore: guard.neuralChecked ? guard.neuralScore : null").length - 1;
-  check('all five Banked (topup) records carry the guard scores', banked === 5, 'count=' + banked);
+  /* v114 named pin change: the count moves 5 -> 6 because the
+     v114 encoder migration's re-capture replace
+     (bankEncoderRecapture) writes its Banked record in exactly
+     this pinned shape — the guard scores ride it too. The pin's
+     intent is unchanged: every Banked record site carries the
+     guard's scores, and any further site must be reviewed here. */
+  check('all six Banked (topup) records carry the guard scores', banked === 6, 'count=' + banked);
 }
 
 /* ---------- Item 1a: the Vault (extracted, fake IDB) ---------- */
@@ -290,9 +296,9 @@ async function engineCases() {
 
 function stampPins() {
   console.log('--- stamps (v103 law) ---');
-  check("app.js BUILD_STAMP is 'v113'", appSrc.indexOf("var BUILD_STAMP = 'v113';") !== -1);
-  check("sw.js BUILD is 'v113' and CACHE is 'tsg-biom-shell-v113'", swSrc.indexOf("const BUILD = 'v113';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1);
-  check("build.txt serves 'v113'", buildTxt === 'v113');
+  check("app.js BUILD_STAMP is 'v113'", appSrc.indexOf("var BUILD_STAMP = 'v116';") !== -1);
+  check("sw.js BUILD is 'v113' and CACHE is 'tsg-biom-shell-v116'", swSrc.indexOf("const BUILD = 'v116';") !== -1 && swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1);
+  check("build.txt serves 'v113'", buildTxt === 'v116');
   check("APP_DATA_VERSION stays 'v95'", appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 || appSrc.indexOf('APP_DATA_VERSION = "v95"') !== -1);
   check('the wiring provides the deviceKind dep', appSrc.indexOf('deviceKind: function () { return biomDeviceKind(); }') !== -1);
 }

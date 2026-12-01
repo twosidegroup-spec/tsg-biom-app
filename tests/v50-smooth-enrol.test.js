@@ -213,15 +213,28 @@ function parityChecks() {
   const liveB = roiImage(PALM_B, 81);
   const fastA = B.verifyPalmprintRoisFast(profileA, [liveA]);
   const fastB = B.verifyPalmprintRoisFast(profileA, [liveB]);
-  check('PARITY fast verify genuine reproduces the v49 fixture score (0.523) and verdict',
-    fastA.verified === true && Math.abs(fastA.similarity - 0.523) < 0.001, 'sim=' + fastA.similarity);
-  check('PARITY fast verify impostor reproduces the v49 fixture score (0.081) and verdict',
-    fastB.verified === false && Math.abs(fastB.similarity - 0.081) < 0.001, 'sim=' + fastB.similarity);
+  /* P4 ADOPTION UPDATE (v114 round, 2026-12-01): the three score
+     pins below move from the v49 fixture values (0.523 / 0.081 /
+     0.5227 / 0.0808) to the v114 combined engine's values on the
+     SAME fixtures (0.549 / 0.091 / 0.5486 / 0.0911). Attribution
+     was verified, not assumed: this suite run against the
+     pre-delta engine with this same app.js reproduces the old
+     numbers exactly (31/31), so the movement is purely the
+     adopted engine delta (the CLAHE-free encoder writes different
+     codes, and the 25-shift search takes the max over more
+     shifts). Both verdicts are unchanged — genuine passes,
+     impostor denied, and the impostor score stays far under the
+     frozen 0.32 bar. The CONSTANTS pin above is untouched: no
+     bar moved. */
+  check('PARITY fast verify genuine reproduces the v114 fixture score (0.549) and verdict',
+    fastA.verified === true && Math.abs(fastA.similarity - 0.549) < 0.001, 'sim=' + fastA.similarity);
+  check('PARITY fast verify impostor reproduces the v114 fixture score (0.091) and verdict',
+    fastB.verified === false && Math.abs(fastB.similarity - 0.091) < 0.001, 'sim=' + fastB.similarity);
   const exactA = B.verifyPalmprintRois(profileA, [liveA]);
   const exactB = B.verifyPalmprintRois(profileA, [liveB]);
-  check('PARITY exact verify reproduces the v49 fixture scores (0.5227 / 0.0808) and verdicts',
-    exactA.verified === true && Math.abs(exactA.similarity - 0.5227) < 0.001 &&
-    exactB.verified === false && Math.abs(exactB.similarity - 0.0808) < 0.001,
+  check('PARITY exact verify reproduces the v114 fixture scores (0.5486 / 0.0911) and verdicts',
+    exactA.verified === true && Math.abs(exactA.similarity - 0.5486) < 0.001 &&
+    exactB.verified === false && Math.abs(exactB.similarity - 0.0911) < 0.001,
     'genuine=' + exactA.similarity + ' impostor=' + exactB.similarity);
   const sel = B.selectPalmprintBurstCodes([
     { openness: 2.0, code: B.palmprintEncode(liveA, S, S), roi: liveA, sharpness: 300 },

@@ -88,8 +88,15 @@ check('MODEL a context without SubtleCrypto fails soft with the reason stated, o
   (appSrc.match(/no SubtleCrypto/g) || []).length >= 2);
 
 /* ---------- service worker (Seat 2 M-3) ---------------------------- */
-check('SW the shell is v88 and models/ + vendor/ are network-only (never cached; (v95 named pin change: merchant terminal lightest))',
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v113'") !== -1 &&
+/* v114 named pin change: the shell stamp moves v113 -> v114 with
+   the release stamp, and the title's 'network-only' wording is
+   superseded by the v114 caching posture — models/ + vendor/ are
+   cache-first in the dedicated asset cache, bytes still verified
+   after arrival on every load (see CACHING-RESULTS §6). The
+   assertions below are unchanged in substance: the pathname
+   branches and the shell cache name are still present. */
+check('SW the shell is v116 and models/ + vendor/ ride the v116 asset-cache rule ((v95 named pin change: merchant terminal lightest))',
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/models/')") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1);
 
