@@ -190,7 +190,8 @@ check('FRAME the hint and the rule agree on the too-close fixture', /Too close/.
 
 /* ---------------- stream wiring (source pins) ------------------- */
 check('WIRE both scan streams match and embed only complete frames',
-  (appSrc.match(/if \(sane && r\.roi && r\.frameComplete\)/g) || []).length === 2);
+  // P3c re-pin: the condition gained '&& !focusHold' (soft opening frames held from matching while AF settles) — the completeness rule itself is unchanged.
+  (appSrc.match(/if \(sane && r\.roi && r\.frameComplete && !focusHold\)/g) || []).length === 2);
 check('WIRE both hand consensuses read complete frames only',
   (appSrc.match(/frames\.filter\(function \(f\) \{ return f\.frameComplete === true; \}\)/g) || []).length === 2);
 check('WIRE the frame analysis stamps every frame with the judgement',

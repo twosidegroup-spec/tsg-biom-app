@@ -478,7 +478,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v112';
+  var BUILD_STAMP = 'v113';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1006,6 +1006,34 @@
     var queue = null;        // null until the outbox has loaded
     var loadPromise = null;
     var saveChain = Promise.resolve();
+    /* P7 (reliability round, 2026-12-01): while a flush runs,
+       items rotated aside for the pass (parked items, blocked-
+       deferred tombstones) live in runFlush-local lists, OUTSIDE
+       queue. persist() must still see them — a snapshot taken
+       mid-flush otherwise omits them, and an app kill before the
+       end-of-flush re-queue loses them from the persisted outbox
+       permanently (chaos rig S2: the parked profile emit vanished
+       after a mid-flush kill; a deferred tombstone lost the same
+       way would silently un-complete a Delete All wipe).
+       deferredLive points at the running flush's two lists;
+       persistError carries a failed local save to state(), where
+       the owner surface can show it — a storage write failure
+       must never be silent. */
+    var deferredLive = null; // { parked: [], tombstones: [] } during runFlush
+    var persistError = null;
+    function restoreDeferred() {
+      if (!deferredLive) return;
+      if (queue) {
+        for (var ri = 0; ri < deferredLive.tombstones.length; ri++) queue.push(deferredLive.tombstones[ri]);
+        for (var rj = 0; rj < deferredLive.parked.length; rj++) queue.push(deferredLive.parked[rj]);
+      }
+      deferredLive = null;
+    }
+    function visibleQueue() {
+      var v = queue ? queue.slice() : [];
+      if (deferredLive) v = v.concat(deferredLive.parked, deferredLive.tombstones);
+      return v;
+    }
     var flushing = false;
     var keyRejected = false;
     var revoked = false;     // v62: the server has revoked (blacklisted) this device
@@ -1156,8 +1184,20 @@
       return loadPromise;
     }
     function persist() {
-      var snap = queue ? queue.slice() : [];
-      saveChain = saveChain.then(function () { return deps.saveOutbox(snap); }).catch(function () {});
+      /* P7: the snapshot is the VISIBLE queue — items a running
+         flush rotated aside (deferredLive) are part of the
+         outbox truth and are written with it, so no mid-flush
+         snapshot can omit them. A failed save is recorded in
+         persistError and surfaced by state()/statusText()
+         instead of being swallowed: while it stands, the
+         in-memory queue and the persisted queue may differ,
+         and the owner must be able to see that. */
+      var snap = visibleQueue();
+      saveChain = saveChain.then(function () { return deps.saveOutbox(snap); }).then(function () {
+        persistError = null;
+      }, function () {
+        persistError = 'local storage write failed — records are held in memory only and could be lost if the app is closed';
+      });
       return saveChain;
     }
     /* v88 (Phase 4): scheduleFlush IS the instant-sync trigger.
@@ -1251,6 +1291,7 @@
       var out = { handFrames: Math.min(100000, Math.floor(hf)), judgeableFrames: Math.min(100000, Math.floor(jf)) };
       if (typeof q.bestPalmMean === 'number' && isFinite(q.bestPalmMean) && q.bestPalmMean >= 0 && q.bestPalmMean <= 255) out.bestPalmMean = Math.round(q.bestPalmMean * 10) / 10;
       if (typeof q.worstPalmMean === 'number' && isFinite(q.worstPalmMean) && q.worstPalmMean >= 0 && q.worstPalmMean <= 255) out.worstPalmMean = Math.round(q.worstPalmMean * 10) / 10;
+      if (typeof q.bestPalmSharp === 'number' && isFinite(q.bestPalmSharp) && q.bestPalmSharp >= 0 && q.bestPalmSharp <= 1000000) out.bestPalmSharp = Math.round(q.bestPalmSharp * 10) / 10;
       return out;
     }
     /* v110: the spoof aggregate's wire shape. The frozen
@@ -1635,9 +1676,11 @@
       var p = prefs();
       if (!credentialed(p) || !deps.fetchFn || !p.endpoint) return Promise.resolve({ healed: false });
       var base = String(p.endpoint || '').replace(/\/+$/, '');
+      var meHeaders = { 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret };
+      if (deps.appVersion) meHeaders['x-app-version'] = deps.appVersion; // v113: the /me read is an authenticated contact too — it stamps the registry build
       return deps.fetchFn(base + '/api/devices/me', {
         method: 'GET',
-        headers: { 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret }
+        headers: meHeaders
       }).then(function (res) {
         return readJsonSafe(res).then(function (j) { return { res: res, j: j }; });
       }).then(function (r) {
@@ -1675,6 +1718,13 @@
       var p = prefs();
       if (credentialed(p)) {
         var headers = { 'Content-Type': 'application/json', 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret };
+        /* v113: the running shell build rides every authenticated
+           contact — the API stamps it onto the device registry
+           row in authenticateDevice, so a server readout can
+           state this device's build even when no record has
+           landed (the v112 blind spot: a stale shell's records
+           never land, so the record-borne stamp never arrived). */
+        if (deps.appVersion) headers['x-app-version'] = deps.appVersion;
         if (!sign || !deps.signRequest) return Promise.resolve({ headers: headers, seq: null });
         var seq = (deps.getSeq ? deps.getSeq() : 0) + 1;
         var path = item.type === 'scan' ? '/api/scans' : item.type === 'research' ? '/api/research/frames' : '/api/profiles';
@@ -1686,10 +1736,36 @@
           })
           .catch(function () { return { headers: headers, seq: null }; });
       }
-      return Promise.resolve({ headers: { 'Content-Type': 'application/json', 'x-device-key': p.deviceKey }, seq: null });
+      var legacyHeaders = { 'Content-Type': 'application/json', 'x-device-key': p.deviceKey };
+      if (deps.appVersion) legacyHeaders['x-app-version'] = deps.appVersion;
+      return Promise.resolve({ headers: legacyHeaders, seq: null });
     }
     function commitSeq(seq) {
       if (seq !== null && seq !== undefined && deps.setSeq) deps.setSeq(seq);
+    }
+    /* v113: the API reports the sequence it actually consumed
+       on the X-Biom-Seq-Consumed response header (stamped at
+       the route boundary from authenticateDevice's own record).
+       A response answered BEFORE auth (the token-bucket 429)
+       carries no marker — nothing was consumed and the local
+       counter must NOT move; a response answered AFTER auth
+       (a velocity-hold 429, a handler 5xx) carries it, and the
+       counter commits exactly the sequence the marker names.
+       Status codes alone cannot tell those two apart — that
+       ambiguity was the v100 gap in the 429/default branches. */
+    function seqConsumedBy(res) {
+      try {
+        if (!res || !res.headers || typeof res.headers.get !== 'function') return null;
+        var v = res.headers.get('x-biom-seq-consumed');
+        if (v === null || v === undefined || String(v) === '') return null;
+        var n = Number(v);
+        return isFinite(n) ? n : null;
+      } catch (e) { return null; }
+    }
+    function commitSeqIfConsumed(res, seq) {
+      if (seq === null || seq === undefined) return false;
+      if (seqConsumedBy(res) === seq) { commitSeq(seq); return true; }
+      return false;
     }
     function retryAfterOf(res, body) {
       try {
@@ -1802,6 +1878,9 @@
            see the blocked branch below. */
         var deferredTombstones = [];
         var deferredParked = [];
+        /* P7: publish the deferred lists so persist() snapshots
+           taken anywhere inside this run include their items. */
+        deferredLive = { parked: deferredParked, tombstones: deferredTombstones };
         while (queue.length) {
           var item = queue[0];
           /* v106 (Item 1): ENROL-SCAN HOIST. The API's tombstone
@@ -1980,13 +2059,25 @@
             }
             continue;
           }
-          if (item.type === 'research' && res && (res.status === 400 || res.status === 409 || res.status === 413)) {
+          if (item.type === 'research' && res && (res.status === 400 || res.status === 403 || res.status === 409 || res.status === 413)) {
             /* v81: the server refused this bundle on its merits
                (no consent flag, malformed, conflicting id,
                oversized) — it can never succeed, so it is dropped
                rather than wedging the queue behind it forever.
                The sequence WAS consumed (auth passed; the refusal
-               is past auth, exactly like the 409 path above). */
+               is past auth, exactly like the 409 path above).
+               v113: 403 joins the merits refusals. Until now a
+               research item answered 403 fell through to the
+               plain-403 branch below and set the revoked latch —
+               the LAST item class that could still head-block
+               the FIFO (the v113 diagnosis, H3): a refused
+               bundle would burn one sequence per revive and hold
+               every scan behind it hostage, indefinitely. A
+               research bundle is a consented, disposable upload;
+               no 403 it can receive makes the items behind it
+               any safer by waiting. Drop with commit, never
+               latch — after this, no item class can head-block
+               the queue. */
             commitSeq(auth.seq);
             dropItem(item);
             lastError = 'research upload refused by the server — bundle dropped';
@@ -2107,9 +2198,9 @@
                  replaced by any fresh queueTombstones call for
                  the same bank, which filters it out and queues
                  a fresh unparked item — the Delete All promise
-                 keeps a live route. Research items keep the
-                 latch-and-break (their endpoint never sends
-                 this body). */
+                 keeps a live route. Research items never
+                 reach this branch since v113 — their 403 is a
+                 merits refusal, dropped with commit above. */
               if (item.type === 'profile' || item.type === 'scan' || item.type === 'tombstone') {
                 item.parked = 'ownership';
                 dropItem(item);
@@ -2138,25 +2229,45 @@
             break;
           }
           if (res && res.status === 429) {
+            /* v113: a 429 is two different answers wearing one
+               status. The token-bucket refusal is sent BEFORE
+               auth — no sequence was consumed, and committing
+               here would desync the counter. The velocity-hold
+               refusal is sent AFTER auth — the sequence WAS
+               consumed, and not committing desyncs it the other
+               way. The X-Biom-Seq-Consumed marker is the only
+               honest witness: commit exactly when it names this
+               item's sequence. */
+            commitSeqIfConsumed(res, auth.seq);
             lastError = 'server is rate-limiting this device — will retry';
             scheduleRetry(retryAfterOf(res, errBody));
             break;
           }
+          /* v113: the default branch (5xx and any other
+             unexpected answer) gets the same marker rule — a
+             post-auth storage failure consumed the sequence
+             before the handler ran, so the marker commits it;
+             a pre-auth answer carries no marker and commits
+             nothing. The item itself stays queued either way:
+             only the counter moves, exactly as far as the
+             server's own record says it moved. */
+          commitSeqIfConsumed(res, auth.seq);
           lastError = 'server answered ' + (res ? res.status : 'no response') + ' — will retry';
           scheduleBackoff(); // v88: an unexpected answer retries on the same backoff loop
           break;
         }
-        if (deferredTombstones.length) {
-          for (var dt = 0; dt < deferredTombstones.length; dt++) queue.push(deferredTombstones[dt]);
+        /* v110: deferred tombstones and parked items re-join
+           the tail — they remain queued (and persisted) for
+           their unpark triggers, behind everything that can
+           still move. P7: restoreDeferred() moves both lists
+           back into queue and clears deferredLive BEFORE the
+           persist, so the snapshot is exactly the queue — the
+           same items, never duplicated, never omitted. */
+        if (deferredTombstones.length || deferredParked.length) {
+          restoreDeferred();
           await persist();
-        }
-        /* v110: parked profile items re-join the tail in the
-           same pass shape — they remain queued (and persisted)
-           for their unpark triggers, behind everything that
-           can still move. */
-        if (deferredParked.length) {
-          for (var dp = 0; dp < deferredParked.length; dp++) queue.push(deferredParked[dp]);
-          await persist();
+        } else {
+          deferredLive = null;
         }
         /* v105: retry the seal-waiting profile emits once more
            at the end of the flush — the vault may have come up
@@ -2178,6 +2289,10 @@
         }
         return state();
       }).catch(function () {
+        /* P7: an engine error mid-flush must not strand the
+           deferred items outside the queue — restore them
+           before anything reads or persists the queue again. */
+        restoreDeferred();
         flushing = false;
         /* v88: even an unexpected engine error leaves a queued
            record with a scheduled next attempt, never stranded.
@@ -2538,9 +2653,11 @@
         }
         var res = null;
         try {
+          var tcHeaders = { 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret };
+          if (deps.appVersion) tcHeaders['x-app-version'] = deps.appVersion; // v113: registry build stamp on this contact too
           res = await deps.fetchFn(base + '/api/devices/me', {
             method: 'GET',
-            headers: { 'x-device-id': p.deviceId, 'x-device-key': p.deviceSecret }
+            headers: tcHeaders
           });
         } catch (e) {
           return { ok: false, message: 'Network unreachable — check the endpoint URL and try again.' };
@@ -2580,7 +2697,22 @@
     function state() {
       return {
         on: !!prefs().on, configured: configured(),
-        queued: queue ? queue.length : 0,
+        /* P7: the count and kinds describe the VISIBLE queue —
+           items a running flush rotated aside are still queued
+           truth, and a failed local save is named, not hidden. */
+        queued: visibleQueue().length,
+        persistError: persistError,
+        /* v113: owner-visible outbox truth — the running shell
+           build and the KINDS of the items still queued. Until
+           now the queue was a count and the build was invisible
+           (it reached the server only on a landed record), so a
+           field night like 2026-12-01 — a stale shell burning
+           one sequence per open behind a parked emit — could
+           only be diagnosed from a registry inference. The
+           owner surface (statusText, the Scan Sync card) reads
+           both from here; nothing customer-facing changes. */
+        build: deps.appVersion || null,
+        queuedKinds: visibleQueue().map(function (it) { return it && it.type ? it.type : 'unknown'; }),
         keyRejected: keyRejected, revoked: revoked, bankOwnedElsewhere: bankOwnedElsewhere || anyParkedItem(), seqDesync: seqDesync,
         blocked: blocked, blockedBiomId: blockedBiomId,
         /* v89: the own block's story, for the wallet banner. */
@@ -2629,7 +2761,10 @@
       if (s.keyRejected) return 'Key rejected by the server — check the device key, then Save settings';
       if (s.seqDesync) return 'This device needs re-registering — its signing sequence is out of step. Save settings, then tap Sync now';
       var base = s.lastSyncTs ? ('Last synced ' + new Date(s.lastSyncTs).toLocaleTimeString()) : 'Not synced yet';
-      return base + ' · ' + s.queued + ' queued' + (s.lastError ? ' · ' + s.lastError : '');
+      /* v113: the owner card also names the running build and,
+         when anything waits, what kinds of items they are — the
+         two facts the v112 night needed and could not see. */
+      return base + ' · ' + s.queued + ' queued' + (s.queued && s.queuedKinds.length ? ' (' + s.queuedKinds.join(', ') + ')' : '') + (s.build ? ' · Build ' + s.build : '') + (s.lastError ? ' · ' + s.lastError : '') + (s.persistError ? ' · ' + s.persistError : '');
     }
     function settingsChanged() {
       keyRejected = false;
@@ -3191,13 +3326,29 @@
   }
   function pendingDeleteSend(item, converge, attempt) {
     var body = { biomId: item.biomId, baseVersion: typeof item.baseVersion === 'number' ? item.baseVersion : 0 };
-    var headers = { 'Content-Type': 'application/json' };
+    var headers = { 'Content-Type': 'application/json', 'x-app-version': BUILD_STAMP };
     var url = String(item.endpoint || SYNC_DEFAULT_ENDPOINT).replace(/\/+$/, '') + '/api/profiles/purge';
     var signP;
-    if (item.deviceId && item.deviceSecret) {
+    var signedSend = !!(item.deviceId && item.deviceSecret);
+    if (signedSend) {
       headers['x-device-id'] = item.deviceId;
       headers['x-device-key'] = item.deviceSecret;
-      var seq = (item.seq || 0) + 1;
+      /* v113: the sequence is allocated from the SHARED
+         biomSyncSeq counter at SEND time — the same counter
+         the sync flush and the payments rail allocate from.
+         Until now a purge signed from the private snapshot
+         taken when the item was queued (item.seq + 1): the
+         snapshot and the live counter disagreed whenever any
+         other write had landed in between, so the purge either
+         consumed a sequence the flush did not know about
+         (desync + heal cycle on the next write — rig-measured
+         in the v113 diagnosis, H3) or was refused as out of
+         step. Allocation happens here, inside the flush's
+         cross-context write lock (pendingDeletesFlush), so the
+         read-sign-send-commit cycle is atomic against every
+         other signed write, exactly like the sync flush. */
+      var sharedSeq = parseInt(syncPrefGet('biomSyncSeq'), 10);
+      var seq = (isFinite(sharedSeq) && sharedSeq > 0 ? sharedSeq : 0) + 1;
       signP = biomSignRequest(item.deviceSecret, item.deviceId, seq, 'POST', '/api/profiles/purge', body).then(function (sig) {
         if (sig) { headers['x-device-seq'] = String(seq); headers['x-device-sig'] = sig; }
         return seq;
@@ -3221,6 +3372,13 @@
       item.attempts = (typeof item.attempts === 'number' && isFinite(item.attempts) ? item.attempts : 0) + 1;
       return fetchWithTimeout(url, { method: 'POST', headers: headers, body: JSON.stringify(body) }, 15000).then(function (res) {
         item.seq = usedSeq; // any HTTP answer proves the round trip — the server saw this sequence
+        /* v113: the shared counter commits on ANY HTTP answer —
+           the same discipline as the sync flush. The server
+           persists the sequence before its handler runs, so an
+           answered purge has spent it whatever the answer says;
+           only a request that never got an answer (the catch
+           below) leaves the counter where it was. */
+        if (signedSend && usedSeq > 0) syncPrefSet('biomSyncSeq', String(usedSeq));
         item.lastHttpStatus = res.status;
         if (res.status === 200) return 'confirmed';
         if (res.status === 409) {
@@ -3247,13 +3405,14 @@
   var pendingDeletesFlushing = false;
   var pendingDeletesLastBlocked = [];
   function pendingDeletesFlush(opts) {
-    /* v108: purge sends sign from their own per-item snapshot,
-       but in TIME they interleave with the sync flush and the
-       payments rail — the whole flush runs inside the shared
-       cross-context write lock, so a second live context of
-       the app can never overlap a purge with another signed
+    /* v108: purge sends interleave in TIME with the sync flush
+       and the payments rail — the whole flush runs inside the
+       shared cross-context write lock, so a second live context
+       of the app can never overlap a purge with another signed
        write (the two-context race behind the 2026-11-30
-       identity split). */
+       identity split). v113: they also allocate from the shared
+       biomSyncSeq counter (see pendingDeleteSend) — the lock is
+       what makes that allocation atomic. */
     return biomSyncWriteLock(function () { return pendingDeletesFlushLocked(opts); });
   }
   function pendingDeletesFlushLocked(opts) {
@@ -3498,7 +3657,7 @@
        repo's tests/v71-app-contract.test.js, which evals THIS
        code against the real server. */
     function authHeaders(c, seq, sig) {
-      var h = { 'Content-Type': 'application/json' };
+      var h = { 'Content-Type': 'application/json', 'x-app-version': BUILD_STAMP }; // v113: registry build stamp rides the money rail's contacts too
       if (c.deviceId && c.deviceSecret) {
         h['x-device-id'] = c.deviceId;
         h['x-device-key'] = c.deviceSecret;
@@ -4184,6 +4343,24 @@
     });
   };
   Vault.importSheet = function (codeText, passphrase) {
+    /* P5D delta (audit finding 4): STRICT sheet validation on
+       the app side, because the frozen biometrics.js decoder
+       strips any non-alphabet character and never checks the
+       base32 pad bits — a sheet with a stray character silently
+       dropped, or with garbage in the four unused low bits of
+       the final character, decoded to a key the sheet never
+       held. The strict form is: only base32 characters plus
+       the grouping separators the printed sheet itself uses
+       (spaces and dashes), exactly 52 significant characters,
+       and a final character of A or Q (the only values whose
+       low four bits are the zero pad bits a 32-byte encoding
+       can end with). Anything else is refused here, before the
+       frozen decoder ever sees it; valid sheets are unaffected
+       because the encoder only ever produces this shape. */
+    var strictClean = typeof codeText === 'string' ? codeText.toUpperCase().replace(/[ \-]/g, '') : '';
+    if (!/^[A-Z2-7]{52}$/.test(strictClean) || (strictClean.charAt(51) !== 'A' && strictClean.charAt(51) !== 'Q')) {
+      return Promise.resolve({ ok: false, msg: 'That recovery sheet did not decode \u2014 check it and try again.' });
+    }
     var raw = B.vaultRecoveryDecode(codeText);
     if (!raw) return Promise.resolve({ ok: false, msg: 'That recovery sheet did not decode — check it and try again.' });
     return B.vaultKeyId(raw).then(function (kid) {
@@ -4571,6 +4748,29 @@
       var clear = function () { if (Cam._starting === bounded) { Cam._starting = null; Cam._startVideo = null; Cam._startKey = null; Cam._startFacing = null; } };
       bounded.then(clear, clear);
       return bounded;
+    },
+    /* P3c: one bounded auto-focus re-trigger on the live track,
+       called by the judgement streams only when a scan's first
+       open frames measure soft (the focus-settle window). Where
+       the platform exposes a single-shot focus mode, asking for
+       it forces a fresh AF cycle; continuous mode (the v48/v111
+       hint) is then re-asked so the track is left exactly as the
+       capture tuning set it. Capability-gated throughout: a
+       platform without single-shot (iOS Safari exposes almost
+       none of this) is a silent no-op, and every failure is
+       swallowed — refocus must never fail a scan. */
+    refocus: function () {
+      try {
+        var track = this.stream && this.stream.getVideoTracks && this.stream.getVideoTracks()[0];
+        if (!track || !track.getCapabilities || !track.applyConstraints) return Promise.resolve();
+        var caps = track.getCapabilities() || {};
+        if (!caps.focusMode || caps.focusMode.indexOf('single-shot') === -1) return Promise.resolve();
+        return track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(function () {}).then(function () {
+          if (caps.focusMode.indexOf('continuous') !== -1) {
+            return track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+          }
+        });
+      } catch (e) { return Promise.resolve(); }
     },
     stop: function () {
       if (this.stream) {
@@ -5306,7 +5506,15 @@
     try {
       if (!spoofScratch) spoofScratch = document.createElement('canvas');
       var w = 160, h = Math.max(48, Math.round(160 * frame.height / frame.width));
-      spoofScratch.width = w; spoofScratch.height = h;
+      /* v113 P3: size-guarded assignment, the v77 discipline every
+         sibling scratch already carries — assigning canvas.width
+         (even the same value) clears and reallocates the backing
+         store, and this sampler runs on every analysed frame.
+         The computed size is identical, so the sampled pixels and
+         every detector number are unchanged; the store is only
+         reallocated when the size actually changes. */
+      if (spoofScratch.width !== w) spoofScratch.width = w;
+      if (spoofScratch.height !== h) spoofScratch.height = h;
       var ctx = spoofScratch.getContext('2d');
       ctx.drawImage(frame, 0, 0, w, h);
       var img = ctx.getImageData(0, 0, w, h).data;
@@ -6158,6 +6366,23 @@
   var COND_MIN_GAMMA = 0.45;    // the strongest lift allowed
   var QUALITY_PALM_DARK = 40;   // ROI mean luma floor for a judgeable frame
   var QUALITY_PALM_FLAT = 7;    // ROI luma std floor for a judgeable frame
+  /* P3c (camera focus pass, 2026-12-01): a third floor joins the
+     pair — ROI SHARPNESS, the Laplacian variance of the same
+     96x96 warped patch (B.laplacianVariance), the exact measure
+     the frozen engine's enrolment quality gate already bars at
+     100 (PALMPRINT_QUALITY_BLUR_MIN). Calibration on the v111
+     rig (tsg-biom-team/upgrade-programme-2026-12-01/p3c-focus/):
+     every genuine rig frame at every light/geometry level reads
+     >= 110 on this measure (minimum: personA-L1, 110.8), while a
+     single pixel of Gaussian blur on the ROI collapses it to a
+     median of 14 (personA) / 53 (personB) — the floor at 100
+     sits in the empty band between, and sensor noise INFLATES
+     the measure as light falls (L5 median 924), so the floor
+     cannot false-fire on a dark-but-focused capture: the light
+     floors above remain the dark case's judges. A frame with no
+     sharpness reading (no ROI, or a runtime without the measure)
+     is judged on the light floors alone, exactly as in v111. */
+  var QUALITY_PALM_SHARP = 100; // ROI Laplacian-variance floor for a judgeable frame
 
   function frameMeanLuma(data, w, h) {
     var n = w * h, sum = 0, cnt = 0, i, p;
@@ -6236,10 +6461,25 @@
     for (i = 0; i < n; i++) sum += roi[i];
     var mean = sum / n, sq = 0, d;
     for (i = 0; i < n; i++) { d = roi[i] - mean; sq += d * d; }
-    return { palmMean: Math.round(mean * 10) / 10, palmStd: Math.round(Math.sqrt(sq / n) * 10) / 10 };
+    var sharp = null;
+    var side = Math.round(Math.sqrt(n));
+    if (side * side === n && typeof B !== 'undefined' && B && typeof B.laplacianVariance === 'function') {
+      try { var lv = B.laplacianVariance(roi, side, side); if (typeof lv === 'number' && isFinite(lv)) sharp = Math.round(lv * 10) / 10; } catch (e) {}
+    }
+    return { palmMean: Math.round(mean * 10) / 10, palmStd: Math.round(Math.sqrt(sq / n) * 10) / 10, palmSharp: sharp };
   }
   function frameJudgeable(q) {
     return !!q && q.palmMean >= QUALITY_PALM_DARK && q.palmStd >= QUALITY_PALM_FLAT;
+  }
+  /* P3c: the sharpness leg of judgeability. A frame is
+     sharp-judgeable when it carries no sharpness reading (the
+     v111 behaviour — nothing new is refused on absent evidence)
+     or when its ROI sharpness clears the floor. */
+  function frameSharpJudgeable(q) {
+    return !!q && (typeof q.palmSharp !== 'number' || q.palmSharp >= QUALITY_PALM_SHARP);
+  }
+  function frameFullyJudgeable(q) {
+    return frameJudgeable(q) && frameSharpJudgeable(q);
   }
   /* A scan's quality tracker. The scan streams note every frame
      result through it; it counts only OPEN-palm attempts (frames
@@ -6252,6 +6492,7 @@
      failed, and the honest outcome is a quality refusal. */
   function makeQualityTracker() {
     var hand = 0, judgeable = 0, bestMean = null, worstMean = null;
+    var lightJudgeable = 0, sharpJudgeable = 0, bestSharp = null;
     var frames = 0, darkFrames = 0;
     return {
       note: function (r) {
@@ -6269,9 +6510,12 @@
         if (!q) return;
         if (bestMean === null || q.palmMean > bestMean) bestMean = q.palmMean;
         if (worstMean === null || q.palmMean < worstMean) worstMean = q.palmMean;
-        if (frameJudgeable(q)) judgeable++;
+        if (typeof q.palmSharp === 'number' && (bestSharp === null || q.palmSharp > bestSharp)) bestSharp = q.palmSharp;
+        if (frameJudgeable(q)) lightJudgeable++;
+        if (frameSharpJudgeable(q)) sharpJudgeable++;
+        if (frameFullyJudgeable(q)) judgeable++;
       },
-      state: function () { return { hand: hand, judgeable: judgeable, bestMean: bestMean, worstMean: worstMean }; },
+      state: function () { return { hand: hand, judgeable: judgeable, bestMean: bestMean, worstMean: worstMean, lightJudgeable: lightJudgeable, sharpJudgeable: sharpJudgeable, bestSharp: bestSharp, blurOnly: hand >= 4 && judgeable === 0 && lightJudgeable > 0 && sharpJudgeable === 0 }; },
       fires: function () { return hand >= 4 && judgeable === 0; },
       /* The dark void: at least four frames analysed, not one
          open-palm frame among them, and EVERY frame's raw mean
@@ -6296,7 +6540,8 @@
       handFrames: qs.hand | 0,
       judgeableFrames: qs.judgeable | 0,
       bestPalmMean: typeof qs.bestMean === 'number' ? Math.round(qs.bestMean * 10) / 10 : null,
-      worstPalmMean: typeof qs.worstMean === 'number' ? Math.round(qs.worstMean * 10) / 10 : null
+      worstPalmMean: typeof qs.worstMean === 'number' ? Math.round(qs.worstMean * 10) / 10 : null,
+      bestPalmSharp: typeof qs.bestSharp === 'number' ? Math.round(qs.bestSharp * 10) / 10 : null
     };
   }
   /* The quality refusal's own words — the ONLY verdict a
@@ -6306,7 +6551,180 @@
      convicted), and the one action that fixes it. It never
      claims a non-match and never mentions screens or spoofs:
      the capture, not the palm, is what failed. */
+  /* P3c NEW COPY (flagged in the P3c report): the blur sibling
+     of the message below, in its exact pattern — what happened,
+     what was NOT done, the one action that fixes it. It is used
+     only when the tracker proves the capture's light WAS
+     judgeable on some frames while its sharpness never was
+     (state.blurOnly): the dark message would be a false claim
+     about a lit capture, and a non-match would be a verdict read
+     from frames that could not express the print. */
+  var QUALITY_BLUR_MSG = 'Too blurred to judge this scan — the palm was not in focus in these frames, so no verdict was taken from them. Nothing was verified. Hold the palm steady, let the camera focus on it, and scan again.';
   var QUALITY_FAIL_MSG = 'Too dark to judge this scan — the light on your palm was too low to read it, so no verdict was taken from these frames. Nothing was verified. Turn your palm toward the light, or move into brighter light, and scan again.';
+
+  /* ================= P3c: focus settle (bounded, soft-only) =================
+     A phone's continuous AF can still be hunting when the first
+     frames of a scan are analysed; matching those frames spends
+     the scan's existing budget on the softest evidence it will
+     ever see. The settle below holds an open frame back from
+     MATCHING only while every open frame so far has measured
+     soft on the palm crop (palmFrameMeasures sharpness, the
+     128-crop Laplacian): it ends the instant a sharp frame
+     arrives (that frame is matched — a sharp first capture pays
+     no delay at all), and it is hard-bounded at
+     FOCUS_SETTLE_MAX_FRAMES open frames or FOCUS_SETTLE_MAX_MS,
+     whichever comes first, after which the frame in hand is
+     matched as before. Held frames still feed the spoof
+     tracker, the quality tracker, liveness poses and guidance —
+     only the matcher waits. No frame is added: the scan's
+     existing MAXF / deadline budget is untouched, so the warm
+     entry bar (<= 1.5 s) sees no new work on a sharp capture and
+     at most the same budget spent on sharper frames on a soft
+     one. The soft line sits far under every genuine rig
+     reading (per-frame palm-crop sharpness medians: clean 856,
+     L3 474, even the noise-inflated dark levels read higher)
+     and far above a blurred crop (a 2px-blurred centre crop
+     reads ~90 on the same maths). */
+  var FOCUS_SOFT_SHARP = 150;
+  var FOCUS_SETTLE_MAX_FRAMES = 3;
+  var FOCUS_SETTLE_MAX_MS = 350;
+  function makeFocusSettle(startMs) {
+    var openSeen = 0, done = false, start = typeof startMs === 'number' ? startMs : 0;
+    return {
+      /* true = hold this frame from matching (soft, window open) */
+      hold: function (r, nowMs) {
+        if (done) return false;
+        if (!r || typeof r.openness !== 'number' || r.openness < B.PALM_LIVE_OPEN_MIN) return false;
+        openSeen++;
+        var sharp = typeof r.sharpness === 'number' ? r.sharpness : null;
+        if (sharp !== null && sharp >= FOCUS_SOFT_SHARP) { done = true; return false; }
+        if (openSeen >= FOCUS_SETTLE_MAX_FRAMES || (typeof nowMs === 'number' && nowMs - start >= FOCUS_SETTLE_MAX_MS)) { done = true; return false; }
+        return true;
+      },
+      state: function () { return { openSeen: openSeen, done: done }; }
+    };
+  }
+  /* ================= end P3c focus settle ================= */
+
+  /* ================= G1: bank-quality scoring (ADVISORY ONLY) =================
+     G1 (accuracy programme, 2026-12-01): the cross-session genuine
+     fall-off (G-04) is substantially a BANK-quality problem — a
+     bank built from one dim, soft or internally inconsistent
+     angle gives later sessions nothing solid to match. This
+     module scores the bank AT CAPTURE TIME, from signals the
+     pipeline already computes (the v111 raw-ROI light/contrast,
+     the frame sharpness, the openness, and the EDCC consistency
+     of each banked template against the rest of the bank and,
+     on a Strengthen capture, against the stored bank).
+     NEUTRALITY LAW: nothing here judges a palm. The scores are
+     never read by any verify / identify / money path, never move
+     a bar, and never refuse, accept or block anything. Their only
+     effects are (a) an additive, display-only record kept with
+     the profile (the v85 bankHealth pattern) and (b) inside the
+     existing Strengthen flow, a prompt to re-take a weak angle.
+     A wrong palm gains nothing from this module: it advises
+     capture, it does not judge. */
+  var BANKQ_WEAK_SCORE = 0.45;   // capture-quality floor for one banked angle
+  var BANKQ_REL_DIP = 0.15;      // consistency dip below the bank's own median
+  var BANKQ_STORE_KEY = 'tsgBankQualityV1';
+  /* The re-capture prompt's line (G1 new copy — the plainest
+     possible wording, flagged in the G1 report): shown inside
+     the existing Strengthen flow only, never a new screen. */
+  var BANKQ_WEAK_LINE = 'One view was weak — capture it again to strengthen it.';
+  function bankqClamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  /* One analysed frame's capture quality, 0..1, from signals
+     already on the frame result. Components are renormalised
+     over whichever signals are present, so a frame missing one
+     reading is scored on the rest rather than zeroed. */
+  function bankqFrameScore(r) {
+    if (!r) return null;
+    var parts = [];
+    if (r.quality && typeof r.quality.palmMean === 'number') parts.push([bankqClamp01((r.quality.palmMean - QUALITY_PALM_DARK) / 60), 0.30]);
+    if (r.quality && typeof r.quality.palmStd === 'number') parts.push([bankqClamp01((r.quality.palmStd - QUALITY_PALM_FLAT) / 18), 0.25]);
+    if (typeof r.sharpness === 'number') parts.push([bankqClamp01(r.sharpness / 300), 0.25]);
+    if (typeof r.openness === 'number') parts.push([bankqClamp01((r.openness - (B.PALM_LIVE_OPEN_MIN || 1.55)) / 0.85), 0.20]);
+    if (!parts.length) return null;
+    var sw = 0, sv = 0;
+    for (var i = 0; i < parts.length; i++) { sv += parts[i][0] * parts[i][1]; sw += parts[i][1]; }
+    return Math.round((sv / sw) * 1000) / 1000;
+  }
+  /* Judge a set of banked angles: entries are
+     { score, simRest, simBank } — score from bankqFrameScore,
+     simRest the template's best EDCC similarity against the
+     OTHER templates banked with it, simBank (Strengthen only)
+     its best similarity against the previously stored bank.
+     An angle is weak when its capture quality is under the
+     floor, when it does not reach the frozen EDCC bar against
+     its own bank-mates or the stored bank, or when its
+     consistency dips well below the set's own median while
+     also sitting under the mid-band. Pure and deterministic. */
+  function bankqAssess(entries) {
+    var list = (entries || []).map(function (e) { return e || {}; });
+    var sims = list.map(function (e) { return typeof e.simRest === 'number' ? e.simRest : null; }).filter(function (v) { return v !== null; });
+    var med = null;
+    if (sims.length >= 3) { var srt = sims.slice().sort(function (a, b) { return a - b; }); med = srt[Math.floor(srt.length / 2)]; }
+    var angles = list.map(function (e) {
+      var reasons = [];
+      if (typeof e.score === 'number' && e.score < BANKQ_WEAK_SCORE) reasons.push('low capture quality');
+      if (typeof e.simRest === 'number' && e.simRest < B.PALMPRINT_THRESHOLD) reasons.push('does not match the rest of this capture');
+      if (typeof e.simBank === 'number' && e.simBank < B.PALMPRINT_THRESHOLD) reasons.push('scores low against the stored bank');
+      if (med !== null && typeof e.simRest === 'number' && e.simRest < med - BANKQ_REL_DIP && e.simRest < BANKQ_WEAK_SCORE) reasons.push('less consistent than the other views');
+      return {
+        score: typeof e.score === 'number' ? e.score : null,
+        simRest: typeof e.simRest === 'number' ? Math.round(e.simRest * 1000) / 1000 : null,
+        simBank: typeof e.simBank === 'number' ? Math.round(e.simBank * 1000) / 1000 : null,
+        weak: reasons.length > 0, reasons: reasons
+      };
+    });
+    var weakIdx = [];
+    angles.forEach(function (a, i) { if (a.weak) weakIdx.push(i); });
+    return { v: 1, angles: angles, weak: weakIdx, anyWeak: weakIdx.length > 0 };
+  }
+  /* Assess the exact templates a burst is about to bank (sel
+     from B.selectPalmprintBurstCodes) using the shipped matcher
+     paths only. bankProfile, when given (Strengthen), is the
+     profile's bank BEFORE this capture merges into it. */
+  function bankqForBurst(sel, results, bankProfile) {
+    if (!sel || !sel.codes || !sel.picks || !results) return null;
+    var entries = sel.picks.map(function (fi, k) {
+      var r = results[fi];
+      var entry = { score: bankqFrameScore(r), simRest: null, simBank: null };
+      if (r && r.roi) {
+        if (sel.codes.length > 1) {
+          var others = sel.codes.filter(function (_, j) { return j !== k; });
+          var vr = B.verifyPalmprintRois({ v: 4, format: B.PALMPRINT_FORMAT, codes: others }, [r.roi]);
+          if (vr && typeof vr.similarity === 'number') entry.simRest = vr.similarity;
+        }
+        if (bankProfile && bankProfile.codes && bankProfile.codes.length) {
+          var vb = B.verifyPalmprintRois(bankProfile, [r.roi]);
+          if (vb && typeof vb.similarity === 'number') entry.simBank = vb.similarity;
+        }
+      }
+      return entry;
+    });
+    var out = bankqAssess(entries);
+    out.at = Date.now();
+    return out;
+  }
+  /* The record is kept locally only (never synced, never part
+     of the sealed bank): a per-profile note of how the bank was
+     captured, for the Strengthen surface and later diagnosis. */
+  function bankqSave(biomId, assessment) {
+    if (!biomId || !assessment) return;
+    try {
+      var all = JSON.parse(localStorage.getItem(BANKQ_STORE_KEY) || '{}');
+      all[biomId] = assessment;
+      localStorage.setItem(BANKQ_STORE_KEY, JSON.stringify(all));
+    } catch (e) {}
+  }
+  function bankqLoad(biomId) {
+    if (!biomId) return null;
+    try {
+      var all = JSON.parse(localStorage.getItem(BANKQ_STORE_KEY) || '{}');
+      return all[biomId] || null;
+    } catch (e) { return null; }
+  }
+  /* ================= end G1 bank-quality module ================= */
 
   /* One streamed frame, analysed: landmarks, openness, EDCC codes
      (aligned + mirror), texture/sharpness, and the palm pose used by
@@ -6769,6 +7187,7 @@
          it as one (the aggregate still rides as evidence). */
       if (sp && sp.spoof && qTrack.fires()) {
         base.qualityRefusal = true;
+        base.blurRefusal = !!qTrack.state().blurOnly; // P3c
         base.quality = qualitySummaryOf(qTrack.state());
       }
       if (extra) Object.keys(extra).forEach(function (k) { base[k] = extra[k]; });
@@ -6851,6 +7270,8 @@
   var DETECTOR_FAIL_ARM_MSG = 'The hand detector could not run on this device, so the scanner cannot start yet. This usually means the detector files have not loaded — check the connection, wait a few seconds, then tap Start Camera to try again.';
 
   function streamVerifyPalm(video, statusEl, person, people, swapCamera, fieldRec, control, opts) {
+    var focusSettle = makeFocusSettle(Date.now()); // P3c: soft-first-frames settle (see the P3c block)
+    var focusNudged = false;
     markScanLive(); // v98: body.scan-live for the stream's span (see streamEnrolPalm)
     var t0 = Date.now();
     var tracker = makeSpoofTracker();
@@ -7203,7 +7624,8 @@
     function qualityOut(sp, diagIn) {
       fieldRec(null, null, 'fail', 'rejected', tracker.state().lightTag, { probeHand: scanHand(), profileHand: profileHand });
       Snd.buzz();
-      return finish({ fail: QUALITY_FAIL_MSG, qualityRefusal: true, quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 });
+      var qs = qTrack.state(); // P3c: a lit-but-blurred capture gets the blur refusal, never the dark claim
+      return finish({ fail: qs.blurOnly ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG, qualityRefusal: true, blurRefusal: !!qs.blurOnly, quality: qualitySummaryOf(qs), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 });
     }
     function spoofOut(sp) {
       logVerification(person, 'palm', 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), 'Spoof / Screen Replay Detected');
@@ -7491,6 +7913,8 @@
           var sample = r.frameComplete === true ? tracker.add(frame, r.lm) : spoofSample(frame, r.lm);
           frames.push(r);
           qTrack.note(r); // v111: this frame's capture quality joins the scan's evidence
+          var focusHold = focusSettle.hold(r, Date.now()); // P3c: a soft opening frame is held from matching while AF settles; it still fed every tracker above
+          if (focusHold && !focusNudged) { focusNudged = true; try { Cam.refocus(); } catch (e) {} }
           frameSpoof.push(sample ? !!sample.spoof : null);
           var myIdx = frames.length - 1;
           if (typeof r.openness === 'number') lastHint = r.framing || null;
@@ -7510,7 +7934,7 @@
           lastSampleB = typeof r.frameMean === 'number' ? r.frameMean : (sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null);
           lastGlare = sample && typeof sample.glare === 'number' ? sample.glare : null;
           if (control && control.onFrame) {
-            try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
+            try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, palmMean: r.quality && typeof r.quality.palmMean === 'number' ? r.quality.palmMean : null, palmStd: r.quality && typeof r.quality.palmStd === 'number' ? r.quality.palmStd : null, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
           }
           if (r.pose) { poses.push(r.pose); if (poses.length > 6) poses.shift(); }
           var sane = !!(r.code && B.palmprintCodeSane(r.code));
@@ -7528,7 +7952,7 @@
             // frame. It still fed the spoof tracker, the poses
             // and the guidance above: liveness and coaching read
             // every frame, matching reads only whole palms.
-            if (sane && r.roi && r.frameComplete) {
+            if (sane && r.roi && r.frameComplete && !focusHold) {
               // v45: the frame's 96x96 patch is the probe — the
               // worker encodes it once (plus its mirror twin),
               // packs it, and the 5-shift popcount matcher judges
@@ -7732,6 +8156,8 @@
      and a scan matching no enrolled palm identifies nobody. Used
      by the demo wallet (open wallet, find a send receiver). */
   function streamIdentifyPalm(video, statusEl, people, swapCamera, control, opts) {
+    var focusSettle = makeFocusSettle(Date.now()); // P3c: soft-first-frames settle (see the P3c block)
+    var focusNudged = false;
     var t0 = Date.now();
     var candidates = (people || []).filter(function (p) { return B.palmprintProfileSane(p.palmProfile); });
     if (!candidates.length) {
@@ -7878,9 +8304,10 @@
        caller's failure rendering does not note it twice. */
     function qualityOut(sp, diagIn) {
       scanTimerStop('w'); // v74 (Seat 1 fix): freeze at the verdict determination, before the record stamps
-      Sync.noteScan({ kind: 'identify', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null });
+      var qs = qTrack.state(); // P3c: as in the verify stream, the blur case carries its own honest wording and record
+      Sync.noteScan({ kind: 'identify', profileName: '', biomId: '', result: qs.blurOnly ? 'Denied — Too Blurred' : 'Denied — Poor Light', quality: qualitySummaryOf(qs), spoof: sp ? spoofDiagOf(sp) : null });
       Snd.buzz();
-      return { fail: QUALITY_FAIL_MSG, qualityRefusal: true, qualityNoted: true, quality: qualitySummaryOf(qTrack.state()), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 };
+      return { fail: qs.blurOnly ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG, qualityRefusal: true, blurRefusal: !!qs.blurOnly, qualityNoted: true, quality: qualitySummaryOf(qs), spoof: sp ? spoofDiagOf(sp) : null, diag: diagIn || null, latencyMs: Date.now() - t0 };
     }
     function spoofOut(sp) {
       DB.put('logs', { ts: Date.now(), personId: '', personName: '(wallet scan)', store: '', method: 'palm', measured: 'Spoof score ' + sp.score.toFixed(2) + ' - ' + sp.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
@@ -8058,6 +8485,8 @@
           var sample = tracker.add(frame, r.lm);
           frames.push(r);
           qTrack.note(r); // v111: this frame's capture quality joins the scan's evidence
+          var focusHold = focusSettle.hold(r, Date.now()); // P3c: as in the verify stream
+          if (focusHold && !focusNudged) { focusNudged = true; try { Cam.refocus(); } catch (e) {} }
           frameSpoof.push(sample ? !!sample.spoof : null);
           var myIdx = frames.length - 1;
           if (typeof r.openness === 'number') lastHint = r.framing || null;
@@ -8077,7 +8506,7 @@
           lastSampleB = typeof r.frameMean === 'number' ? r.frameMean : (sample && typeof sample.meanBrightness === 'number' ? sample.meanBrightness : null);
           lastGlare = sample && typeof sample.glare === 'number' ? sample.glare : null;
           if (control && control.onFrame) {
-            try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
+            try { control.onFrame({ hasHand: typeof r.openness === 'number', pose: r.pose || null, openness: lastOpen, framing: lastHint, sharpness: lastSharp, meanLuma: lastSampleB, palmMean: r.quality && typeof r.quality.palmMean === 'number' ? r.quality.palmMean : null, palmStd: r.quality && typeof r.quality.palmStd === 'number' ? r.quality.palmStd : null, glareFrac: lastGlare, frameComplete: r.frameComplete === true, frameIssue: r.frameIssue || null }); } catch (e) {}
           }
           if (r.pose) { handFrames++; poses.push(r.pose); if (poses.length > 6) poses.shift(); Research.tapFrame(frame); }
           var sane = !!(r.code && B.palmprintCodeSane(r.code));
@@ -8093,7 +8522,7 @@
             // or embedded — it applies a null score below,
             // exactly like a code-less frame. It still fed the
             // spoof tracker, the poses and the guidance above.
-            if (sane && r.roi && r.frameComplete) {
+            if (sane && r.roi && r.frameComplete && !focusHold) {
               // v45: the per-frame identify call is the packed
               // composition — the probe is encoded once inside the
               // worker and scored against every candidate.
@@ -8413,6 +8842,11 @@
          for new enrolments and this write never fires for
          them; it remains for the pre-v97 records' shape. */
       if (enrollBankWeak) person.bankHealth = enrollBankWeak;
+      /* G1: the bank-quality record rides the new profile as an
+         additive display-only field (same pattern as bankHealth
+         above) and is also kept in the local-only store. It is
+         never read by any judgement path. */
+      if (enrolBankQuality) { person.bankQuality = enrolBankQuality; bankqSave(person.id, enrolBankQuality); }
       return DB.put('people', person).then(function () {
         /* v100 (Chairman's interim ruling, 2026-11-30 01:25):
            a fresh enrolment of an ID that still carries a
@@ -8473,7 +8907,7 @@
           (ScanTimers.e.hasRun() ? '<b>Palm capture time:</b> ' + ScanTimers.e.elapsedText() + '<br>' : '') + // v74: the registration timer's total, stated on the completion screen (only when a capture actually ran this session)
           '<b>Demo wallet:</b> Created — balance BDT 0 · Demo money only, not real funds.';
         enroll = { details: null, palm: null, types: { palm: true } };
-        enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; // v85: self-check state is per-enrolment
+        enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; enrolBankQuality = null; // v85: self-check state is per-enrolment
         /* v69: a fresh enrolment is a thin bank by definition
            (B.palmBankThin — one burst, never strengthened).
            Offer the Strengthen path ONCE, here on the Done
@@ -8524,13 +8958,14 @@
     });
   }
 
-  /* v96: the design's required consent — the Continue button
-     stays disabled until the box is ticked, and the handler
-     re-checks (a disabled button is a presentation state, not
-     the rule). The consent text itself lives in the markup. */
-  $('enConsent').addEventListener('change', function () {
-    $('enrollDetailsNext').disabled = !this.checked;
-  });
+  /* v96: the design's required consent — the rule is the
+     handler's own re-check below. P3b (P8 seam S1.2): the
+     Continue button is NOT disabled while the box is unticked:
+     a disabled button can never receive the click its own
+     explanation hangs on, so an unticked user met a dead
+     button with no reason. The button stays live and the
+     handler's existing explanation fires. The consent text
+     itself lives in the markup. */
   $('enrollDetailsNext').addEventListener('click', function () {
     if (!$('enConsent').checked) {
       $('enrollDetailsError').innerHTML = '<div class="error">Please tick the consent box first — palm registration needs your agreement to the Biometric Data Policy and Privacy Policy.</div>';
@@ -8550,7 +8985,7 @@
     if (err) { $('enrollDetailsError').innerHTML = '<div class="error">' + esc(err) + '</div>'; return; }
     $('enrollDetailsError').innerHTML = '';
     enroll.palm = null;
-    enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; // v85: a fresh attempt carries no self-check state
+    enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; enrolBankQuality = null; // v85: a fresh attempt carries no self-check state
     resetPalmEnroll();
     enroll.details = {
       name: name, phone: $('enPhone').value.trim(), type: $('enType').value, store: $('enStore').value,
@@ -8608,6 +9043,7 @@
      (B.personBankWeak documents the shape; display-only). All
      three reset with every fresh enrolment attempt. */
   var enrollHoldout = null, enrollSelfCheck = null, enrollBankWeak = null;
+  var enrolBankQuality = null; // G1: this enrolment's bank-quality assessment (advisory only, see the G1 module)
   function startPalmCamera() {
     return Cam.start($('palmVideo'), camFacing.enrollPalm, 'enrollPalm').then(function () {
       Pipeline.enterScanView();
@@ -8827,7 +9263,7 @@
            a quality refusal (the spoof aggregate rides as
            evidence), never as a spoof conviction. */
         Sync.noteScan({ kind: 'enrol', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
-        $('palmMsg').innerHTML = '<div class="error">' + esc(QUALITY_FAIL_MSG) + ' Nothing was stored.</div>';
+        $('palmMsg').innerHTML = '<div class="error">' + esc(res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was stored.</div>';
         $('palmCapture').disabled = false;
         Snd.buzz();
         settleCaptureReload();
@@ -8921,6 +9357,7 @@
          topup guard deliberately differs: a topup banks the
          session's candidate set itself, so it judges that
          set.) */
+      enrolBankQuality = bankqForBurst(sel, res.results, null); // G1: advisory bank-quality record for this bank (never judged)
       var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
       var bankEmbedsPromise = PalmNet.embedRois(pickRois);
       /* v97 (enrolment speed): the within-burst holdout frame is
@@ -9641,7 +10078,7 @@
              the capture was too dark to judge, so it is neither
              a spoof conviction nor a scored denial. */
           if (out.qualityRefusal) {
-            Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
+            Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: out.blurRefusal ? 'Denied — Too Blurred' : 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
           }
           if (typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) {
             Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Spoof / Screen Replay Detected', fieldTest: fieldModeOn(), spoof: out.spoof || null });
@@ -9877,19 +10314,28 @@
       $('walletScanCard').classList.add('hidden');
       walletScanCtx = null;
       if (me) { renderWalletHome(me); updateCommBadge(); return; }
-      renderWalletProfiles(people);
-      /* v96: the picker's blocked routing reads the sync
-         engine's blocked set, which loads asynchronously — on
-         a cold start the first picker render can precede it.
-         When the set lands, re-render the picker (only while
-         it is still the locked view) so a blocked profile's
-         card carries its view-only routing and copy from the
-         moment the device actually knows. */
+      /* P3b (P8 seam S2.4): the picker's blocked routing reads
+         the sync engine's blocked set, which loads
+         asynchronously. The v96 shape painted the picker first
+         and re-rendered when the set landed, so on a cold start
+         a blocked profile's card could first read as a normal
+         scan-to-enter card and then flip — and a fast tap in
+         that window opened an entry scan the scan card then
+         refused. The first paint now WAITS for the set: the
+         static skeleton (already in the markup) stays up until
+         ensureBlockedIds() resolves, bounded at 1.5 s so a
+         stuck load can never hold the picker hostage — after
+         the bound the picker paints with whatever is known and
+         the set's landing still re-renders it (the v96 path,
+         kept inside the same settle handler). */
       try {
-        Sync.ensureBlockedIds().then(function () {
+        Promise.race([
+          Sync.ensureBlockedIds(),
+          new Promise(function (res) { setTimeout(res, 1500); })
+        ]).then(function () {
           if (!walletSessionId && !$('walletLocked').classList.contains('hidden')) renderWalletProfiles(walletPeopleCache);
         });
-      } catch (e) {}
+      } catch (e) { renderWalletProfiles(people); }
       updateCommBadge();
     });
   }
@@ -9983,11 +10429,21 @@
        simply vanished (his own morning test: "everything scan was
        perfect showing no blocked feeling"). */
     var bEl = $('wHomeBlocked');
+    var bInfo = blockedInfoFor(me.id);
     if (bEl) {
-      var bInfo = blockedInfoFor(me.id);
       if (bInfo) { bEl.innerHTML = blockedCardHTML(bInfo); bEl.classList.remove('hidden'); }
       else { bEl.innerHTML = ''; bEl.classList.add('hidden'); }
     }
+    /* P3b (P8 seam S6.1): the same blocked state disables the
+       Add Money / Strengthen / Biom Pay tiles in this pass, so
+       the refusal is immediate at the tile instead of arriving
+       only after an amount is typed and Scan is tapped. The
+       explanation already stands directly above the tiles (the
+       blocked card); no copy changes. */
+    ['wAddOpen', 'wStrengthenOpen', 'wPayOpen'].forEach(function (tileId) {
+      var tile = $(tileId);
+      if (tile) tile.disabled = !!bInfo;
+    });
     $('wHomeName').textContent = me.name;
     $('wHomeId').textContent = me.id;
     $('wHomeAvatar').textContent = initialsOf(me.name);
@@ -10108,8 +10564,19 @@
           handText = info.frameIssue === 'tooClose' ? 'Too close — move back' : 'Hand cropped — move back';
         } else if (hand) { handState = 'ok'; handText = 'Hand detected'; }
         var lightState = 'wait', lightText = 'Light —';
-        if (info && typeof info.meanLuma === 'number' && isFinite(info.meanLuma)) {
-          if (info.meanLuma < 45) { lightState = 'warn'; lightText = 'Too dark'; }
+        /* P3b (P8 seam S7.2): the indicator reads the SAME
+           palm-ROI measure the v111 quality gate judges
+           (r.quality.palmMean, floored at QUALITY_PALM_DARK)
+           whenever a frame carried one — whole-frame luma
+           called the backlit L6 feed "Good light" while the
+           gate was refusing it, because the bright surround
+           is not the palm. Whole-frame remains only as the
+           fallback for frames with no ROI reading. */
+        var lightVal = null, lightFloor = 45;
+        if (info && typeof info.palmMean === 'number' && isFinite(info.palmMean)) { lightVal = info.palmMean; lightFloor = QUALITY_PALM_DARK; }
+        else if (info && typeof info.meanLuma === 'number' && isFinite(info.meanLuma)) { lightVal = info.meanLuma; }
+        if (lightVal !== null) {
+          if (lightVal < lightFloor) { lightState = 'warn'; lightText = 'Too dark'; }
           else if (typeof info.glareFrac === 'number' && info.glareFrac > 0.15) { lightState = 'warn'; lightText = 'Glare'; }
           else { lightState = 'ok'; lightText = 'Good light'; }
         }
@@ -10458,6 +10925,7 @@
   function createScanGuidance() {
     var LINES = {
       'poor-light': 'Turn the palm itself toward the light — light falling on the back of the hand does not light the palm.',
+      'too-blurred': 'Hold the palm steady and give the camera a moment to focus on it — a blurred palm cannot be read.',
       'detector': 'Wait a few seconds, then tap Scan again — the detector loads once and then stays ready.',
       'spoof': 'Use the real hand itself, live in front of the camera — not a photo, a screen or a recording of it.',
       'liveness-static': 'Hold your real hand live in front of the camera and let it settle naturally — a tiny natural movement is expected.',
@@ -10476,6 +10944,7 @@
          the scores on the record), and the diag rule below would
          otherwise rewrite its headline into the unauthorized
          wording, claiming a judgement that was never taken. */
+      if (out.blurRefusal) return 'too-blurred'; // P3c: checked before poor-light — a lit-but-blurred refusal must not be coached as a light problem
       if (out.qualityRefusal) return 'poor-light';
       if (out.detectorFailed) return 'detector';
       var fail = typeof out.fail === 'string' ? out.fail : '';
@@ -10613,7 +11082,7 @@
     if (!entryAlreadyNoted && !(out && out.qualityNoted) && ctx && ctx.syncKind && out && out.qualityRefusal) {
       var meQuality = walletSessionPerson() || entryFor;
       scanTimerStop('w');
-      Sync.noteScan({ kind: ctx.syncKind, profileName: meQuality ? meQuality.name : '', biomId: meQuality ? meQuality.id : '', hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
+      Sync.noteScan({ kind: ctx.syncKind, profileName: meQuality ? meQuality.name : '', biomId: meQuality ? meQuality.id : '', hand: out.diag ? (out.diag.probeHand || null) : null, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: out.blurRefusal ? 'Denied — Too Blurred' : 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });
       qualityNoted = true;
     }
     var spoofAttributed = false;
@@ -12008,7 +12477,7 @@
         /* v111: too dark to judge — a quality refusal, never a
            spoof conviction (the aggregate rides as evidence). */
         Sync.noteScan({ kind: 'topup', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
-        $('topMsg').innerHTML = '<div class="error">' + esc(QUALITY_FAIL_MSG) + ' Nothing was changed.</div>';
+        $('topMsg').innerHTML = '<div class="error">' + esc(res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was changed.</div>';
         Snd.buzz();
         return;
       }
@@ -12109,6 +12578,11 @@
             Snd.buzz();
             return;
           }
+          /* G1: assess this capture's angles against the stored
+             bank BEFORE anything merges (advisory only — the
+             guard above has already judged the capture; this
+             never alters that judgement or the merge). */
+          var captureBankQ = bankqForBurst(B.selectPalmprintBurstCodes(res.results), res.results, person.palmProfile);
           // v51 HAND STAMP: the first guarded top-up that passes
           // on a profile with no recorded hand stamps the
           // profile with THIS capture's hand (when the capture
@@ -12225,6 +12699,7 @@
              merge is no longer the unconfirmed enrolment bank —
              the display-only bankHealth mark retires with it. */
           if (updated.bankHealth) delete updated.bankHealth;
+          if (captureBankQ) updated.bankQuality = captureBankQ; // G1: additive advisory record
           return DB.put('people', updated).then(function () {
             Sync.noteProfile(updated);
             /* v106 (Item 2): guard scores on the Banked record (see the neural-mode site above). */
@@ -12232,6 +12707,7 @@
             $('topMsg').innerHTML = '<div class="success">Templates added for ' + esc(person.name) + ': ' + merged.added + ' new template(s) appended' + (merged.replaced ? ', ' + merged.replaced + ' redundant template(s) replaced at the cap' : '') + (merged.skipped ? ', ' + merged.skipped + ' skipped (duplicate or already covered)' : '') + '. The profile now holds ' + merged.codes.length + ' templates. Biom ID, wallet, balance, statement, linked accounts and points are untouched.' + esc(neuralNote) + esc(stampNote) + '</div>';
             Snd.chime();
             Snd.speak('Templates added');
+            if (captureBankQ) { bankqSave(person.id, captureBankQ); if (captureBankQ.anyWeak) { $('topMsg').innerHTML += '<div class="notice" style="margin-top:10px">' + esc(BANKQ_WEAK_LINE) + ' <button class="btn" id="topWeakRecapture" style="margin-left:8px">Capture again</button></div>'; var wb = $('topWeakRecapture'); if (wb) wb.addEventListener('click', function () { runTopupCapture(); }); } }
           });
         });
       });
@@ -12320,7 +12796,7 @@
              spoof conviction (the aggregate rides as evidence). */
           scanTimerStop('u'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
           Sync.noteScan({ kind: 're-register', profileName: '', biomId: '', result: 'Denied — Poor Light', quality: res.quality || null, spoof: spoofDiagOf(res.spoof) });
-          return QUALITY_FAIL_MSG + ' Nothing was changed.';
+          return (res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was changed.';
         }
         if (res.spoof && res.spoof.spoof) {
           DB.put('logs', { ts: Date.now(), personId: '', personName: '(re-registration attempt)', store: '', method: 'palm', measured: 'Spoof score ' + res.spoof.score.toFixed(2) + ' - ' + res.spoof.reasons.join('; '), result: 'Spoof / Screen Replay Detected' });
@@ -14325,6 +14801,18 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
   var shellRefreshPending = null;
   function shellRefreshBlocked() {
     if (swFlowBusy()) return true;
+    /* P3b (P8 seam S9.1): an open Add Money or Biom Pay sheet
+       (a typed amount lives only in that sheet) and a half-typed
+       Community message are unsaved typing too — a shell refresh
+       must never reload them away. The refresh is only held,
+       never lost: it retries at the next flow settle and on
+       the next boot. */
+    try {
+      var addSheet = $('walletAdd'), paySheet = $('walletPay');
+      if ((addSheet && !addSheet.classList.contains('hidden')) || (paySheet && !paySheet.classList.contains('hidden'))) return true;
+      var chatIn = $('chatInput');
+      if (chatIn && chatIn.value && chatIn.value.trim()) return true;
+    } catch (e) {}
     try {
       var activePage = document.querySelector('section.page.active');
       if (activePage && (activePage.id === 'page-enroll' || activePage.id === 'page-topup')) return true;
@@ -14338,21 +14826,56 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 });
     else setTimeout(run, 2500);
   }
+  /* v113: the probe is a promise now, resolving true exactly
+     when it fired a shell refresh. One probe per page session:
+     the idle-scheduled check (dropBootSplash) and the boot
+     chain's pre-flush probe share the same in-flight promise,
+     so build.txt is fetched once and the one-refresh guard can
+     never be raced by two probes. */
+  var shellProbePromise = null;
   function runShellSelfCheck() {
-    if (typeof fetch === 'undefined') return;
-    fetchWithTimeout('build.txt?_sb=' + Date.now(), { cache: 'no-store' }, 8000).then(function (r) {
+    if (shellProbePromise) return shellProbePromise;
+    if (typeof fetch === 'undefined') return Promise.resolve(false);
+    shellProbePromise = fetchWithTimeout('build.txt?_sb=' + Date.now(), { cache: 'no-store' }, 8000).then(function (r) {
       if (!r || !r.ok) return null;
       return r.text();
     }).then(function (t) {
-      if (!t) return;
+      if (!t) return false;
       var served = String(t).trim();
-      if (!/^v[0-9]+$/.test(served) || served === BUILD_STAMP) return;
+      if (!/^v[0-9]+$/.test(served) || served === BUILD_STAMP) return false;
       var attempted = null;
       try { attempted = localStorage.getItem('biomShellRefresh:' + served); } catch (e) {}
-      if (attempted) return; // this served build already got its one refresh — never loop
-      if (shellRefreshBlocked()) { shellRefreshPending = served; return; }
+      if (attempted) return false; // this served build already got its one refresh — never loop
+      if (shellRefreshBlocked()) { shellRefreshPending = served; return false; }
       fireShellRefresh(served);
-    }).catch(function () {});
+      return true;
+    }).catch(function () { return false; });
+    return shellProbePromise;
+  }
+  /* v113: the boot chain's pre-flush probe — the v113
+     diagnosis (H1) proved the old order let a stale shell
+     flush FIRST (the idle probe could only ever land on a
+     later session): the first session on the old shell burned
+     a sequence and latched its outbox before any refresh, and
+     a resumed long-lived tab might never give the idle probe a
+     settled moment at all. The boot chain now awaits the probe
+     BEFORE PendingDeletes/Sync touch the network, bounded at
+     ~1.5 s so a slow link can never hold the boot hostage: on
+     timeout (or any probe failure) the flush proceeds and the
+     probe keeps running in the background, exactly the v103
+     behaviour as a fallback. When the probe fires a refresh
+     this resolves true and the boot chain SKIPS its flush —
+     the reloading page must not let the old shell's flush
+     logic burn a sequence or latch on its way out; the fresh
+     shell flushes the same persisted outbox on its own boot.
+     The refresh itself is unchanged: it still never interrupts
+     a scan, money, enrol or Add Money flow (shellRefreshBlocked
+     + the settle-point delivery), and the splash/idle schedule
+     remains as the second chance. */
+  var BOOT_PROBE_WAIT_MS = 1500;
+  function bootShellProbe() {
+    var timeout = new Promise(function (resolve) { setTimeout(function () { resolve(false); }, BOOT_PROBE_WAIT_MS); });
+    return Promise.race([runShellSelfCheck(), timeout]);
   }
   function fireShellRefresh(servedStamp) {
     shellRefreshPending = null;
@@ -14481,12 +15004,23 @@ Sync.noteScan({ kind: 'owner-unlock', profileName: person.name, biomId: person.i
          layer's fetchFn. A background sync failure is swallowed
          here exactly as the flush's own status reporting already
          handles it; the next flush retries from the outbox. */
-      /* v100: pending server purges fire FIRST — a reset's
-         unfinished removal completes itself before the outbox
-         flush and the pull, so a re-registered ID's new bank
-         never races its own stale purge (the enrolment path
-         also cancels a pending purge for its ID outright). */
-      return PendingDeletes.flush().then(function () { return Sync.revive(); }).then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
+      /* v113: the shell freshness probe runs BEFORE any of
+         this — a stale shell must refresh before its old flush
+         logic can burn a sequence or latch (the v113 diagnosis,
+         H1). Bounded at ~1.5 s (bootShellProbe): a slow probe
+         never holds the boot, it just falls back to the v103
+         idle timing. A fired refresh skips this boot's flush
+         entirely — the fresh shell flushes the same persisted
+         outbox on its own boot. */
+      return bootShellProbe().then(function (refreshing) {
+        if (refreshing) return null;
+        /* v100: pending server purges fire FIRST — a reset's
+           unfinished removal completes itself before the outbox
+           flush and the pull, so a re-registered ID's new bank
+           never races its own stale purge (the enrolment path
+           also cancels a pending purge for its ID outright). */
+        return PendingDeletes.flush().then(function () { return Sync.revive(); }).then(function () { return Sync.pull(); }); // v62 (B7): apply any server tombstones after the flush — v99: revive, so a latched outbox self-heals on app open (Chairman's order, 2026-11-30 00:24)
+      });
     })
     .catch(function () { dropBootSplash(); }); // v75: fail-open — a boot error must never leave the splash up (the 6 s watchdog above is the second backstop)
 })();

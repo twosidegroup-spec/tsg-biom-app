@@ -64,9 +64,9 @@ const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 const apiRecordsSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'tsg-biom-api', 'lib', 'records.js'), 'utf8');
 
 /* ---------------- version coherence ---------------------------- */
-check('VERSION app, shell and chain agree at v95 data / v112 shell (v111 named pin change: the shell carries the release stamp) (v112 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
+check('VERSION app, shell and chain agree at v95 data / v113 shell (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest))',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf('tsg-biom-shell-v112') !== -1 &&
+  swSrc.indexOf('tsg-biom-shell-v113') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 check('VERSION the chain is v37->v95: 59 links, 58 migration steps (v95 named pin change: merchant terminal lightest) — was 50 links at v86 (the v38 suite proves the applied steps; v79 named pin change: block system, pure adoption like the v77 performance link)',
   B.BIOM_DATA_VERSIONS.length === 59 && B.BIOM_DATA_VERSIONS[0] === 'v37', 'links=' + B.BIOM_DATA_VERSIONS.length);

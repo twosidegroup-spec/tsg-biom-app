@@ -50,9 +50,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v112 shell (v111 named pin change: the shell carries the release stamp) (v112 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v71 rail content below is unchanged)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v113 shell (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v71 rail content below is unchanged)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v112'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v113'") !== -1 &&
   html.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');

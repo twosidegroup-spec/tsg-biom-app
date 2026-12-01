@@ -126,13 +126,13 @@ function jsonRes(status, body) {
   check('PROBE the attempt for a served stamp is persisted before the refresh fires (never loops)',
     probeSrc.indexOf("localStorage.getItem('biomShellRefresh:' + served)") !== -1 &&
     probeSrc.indexOf("localStorage.setItem('biomShellRefresh:' + servedStamp, String(Date.now()))") !== -1 &&
-    probeSrc.indexOf('if (attempted) return;') !== -1);
+    probeSrc.indexOf('if (attempted) return false;') !== -1);
   check('PROBE the refresh deletes ONLY shell caches (tsg-biom-shell- prefix) and never touches IndexedDB',
     probeSrc.indexOf("k.indexOf('tsg-biom-shell-') === 0") !== -1 &&
     probeSrc.indexOf('indexedDB') === -1 && probeSrc.indexOf('DB.clearAll') === -1 && probeSrc.indexOf('DB.') === -1);
   check('PROBE a busy flow defers the refresh to the settle delivery or the next boot',
     probeSrc.indexOf('function shellRefreshBlocked()') !== -1 &&
-    probeSrc.indexOf('if (shellRefreshBlocked()) { shellRefreshPending = served; return; }') !== -1 &&
+    probeSrc.indexOf('if (shellRefreshBlocked()) { shellRefreshPending = served; return false; }') !== -1 &&
     appSrc.indexOf('if (shellRefreshPending && !shellRefreshBlocked()) fireShellRefresh(shellRefreshPending);') !== -1);
   check('PROBE the refresh spends the shared boot-reload guard (no stacked second reload for one upgrade)',
     probeSrc.indexOf('bootReloadSpent(newestBuild(servedStamp, bootReloadKey))') !== -1);
@@ -161,12 +161,20 @@ function jsonRes(status, body) {
     /* v108: pendingDeletesFlush now runs inside the app's
        cross-context write lock — the factory gains it as an
        environment dep (a pass-through here; the lock itself is
-       the wiring's, proven in the v108 suite + rig). */
-    const factory = new Function('localStorage', 'syncPrefGet', 'SYNC_DEFAULT_ENDPOINT', 'SYNC_BOOTSTRAP_KEY', 'biomSignRequest', 'fetchWithTimeout', 'biomSyncWriteLock',
+       the wiring's, proven in the v108 suite + rig).
+       v113: purge sends allocate from the SHARED biomSyncSeq
+       counter and stamp x-app-version — the factory gains
+       syncPrefSet (backed by the same mutable prefs map the
+       getter reads, so the shared counter really moves) and
+       BUILD_STAMP as environment deps. */
+    const prefsBacking = { biomSyncEndpoint: 'http://api.test', biomSyncDeviceId: 'dev-rig', biomSyncDeviceSecret: 'secret-rig', biomSyncSeq: '7' };
+    const factory = new Function('localStorage', 'syncPrefGet', 'syncPrefSet', 'BUILD_STAMP', 'SYNC_DEFAULT_ENDPOINT', 'SYNC_BOOTSTRAP_KEY', 'biomSignRequest', 'fetchWithTimeout', 'biomSyncWriteLock',
       pdSlice + '\nreturn PendingDeletes;');
     const PD = factory(
       localStorageStub,
-      function (k) { return { biomSyncEndpoint: 'http://api.test', biomSyncDeviceId: 'dev-rig', biomSyncDeviceSecret: 'secret-rig', biomSyncSeq: '7' }[k] || null; },
+      function (k) { return Object.prototype.hasOwnProperty.call(prefsBacking, k) ? prefsBacking[k] : null; },
+      function (k, v) { prefsBacking[k] = String(v); },
+      'v113',
       'http://api.test', 'bootstrap-rig',
       function () { return Promise.resolve('sig'); },
       fetchStub,

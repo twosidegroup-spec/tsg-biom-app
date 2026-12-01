@@ -1128,7 +1128,7 @@ check('APP startup runs the migration', appSrc.indexOf('migrateBiomData') !== -1
 check('APP contains no database deletion (the retired wipe)', appSrc.indexOf('deleteDatabase') === -1);
 check('APP contains no store-key removal (the retired wipe)', !/removeItem\(\s*'tsgbiom_/.test(appSrc));
 const swSrc = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-check('APP shell is v109 (v109 named pin change: the shell carries the release stamp so a stale shell can escape; was: true liquid glass v95)', swSrc.indexOf('tsg-biom-shell-v112') !== -1);
+check('APP shell is v109 (v109 named pin change: the shell carries the release stamp so a stale shell can escape; was: true liquid glass v95)', swSrc.indexOf('tsg-biom-shell-v113') !== -1);
 
 console.log(fail === 0 ? 'ALL MIGRATION TESTS PASSED (' + pass + ')' : fail + ' FAILURES, ' + pass + ' passed');
 process.exit(fail === 0 ? 0 : 1);

@@ -57,12 +57,12 @@ const buildTxt = fs.readFileSync(path.join(__dirname, '..', 'build.txt'), 'utf8'
 const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'));
 const engineWwwSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'biometrics.js'));
 
-check('VERSION app, shell and chain agree at v95 data / v112 shell',
+check('VERSION app, shell and chain agree at v95 data / v113 shell',
   appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v112' &&
-  swSrc.indexOf("const BUILD = 'v112';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v112';") !== -1 &&
-  buildTxt === 'v112');
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v113' &&
+  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
+  buildTxt === 'v113');
 
 const FROZEN = '666256b7e39435ae70033e37417c68bece0c63d333f780fe2208847de06566fd';
 check('ENGINE FROZEN biometrics.js is byte-identical to the frozen build (both copies)',
@@ -224,7 +224,7 @@ check('WIRE identify: the gate routes its spoof, no-usable and non-match exits, 
   identifySrc.indexOf('qTrack.note(r);') !== -1 &&
   identifySrc.indexOf('if (qTrack.fires() || qTrack.darkNoHand()) return qualityOut(null);') !== -1 &&
   (identifySrc.match(/qTrack\.fires\(\) \? qualityOut\(sp\) : spoofOut\(sp\)/g) || []).length === 2 &&
-  identifySrc.indexOf("result: 'Denied — Poor Light'") !== -1 &&
+  identifySrc.indexOf("qs.blurOnly ? 'Denied — Too Blurred' : 'Denied — Poor Light'") !== -1 && // P3c re-pin: the record result is chosen by the proven failure kind (blur vs light)
   identifySrc.indexOf('qualityNoted: true') !== -1);
 
 const enrolSrc = sliceBetween(appSrc, 'function streamEnrolPalm', '/* Field Test Mode');
@@ -242,11 +242,11 @@ check('WIRE enrol family: all three callers render and record the refusal as Poo
 const failedSrc = sliceBetween(appSrc, 'function walletScanFailed(out)', '/* v53 OWNER RECOVERY');
 check('WIRE wallet card: a quality refusal notes ONE Poor Light record (quality + spoof evidence), ahead of the Denied branch',
   failedSrc.indexOf('var qualityNoted = false;') !== -1 &&
-  failedSrc.indexOf("result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null") !== -1 &&
+  failedSrc.indexOf("result: out.blurRefusal ? 'Denied — Too Blurred' : 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null") !== -1 && // P3c re-pin: as above, the result follows the proven failure kind
   failedSrc.indexOf('if (!qualityNoted && !spoofAttributed && ctx && ctx.syncKind && out && out.diag)') !== -1);
 check('WIRE terminal: a quality refusal notes the Poor Light record with its evidence',
   appSrc.indexOf("if (out.qualityRefusal) {") !== -1 &&
-  appSrc.indexOf("result: 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });") !== -1);
+  appSrc.indexOf("result: out.blurRefusal ? 'Denied — Too Blurred' : 'Denied — Poor Light', fieldTest: fieldModeOn(), quality: out.quality || null, spoof: out.spoof || null });") !== -1); // P3c re-pin: as above
 
 const guidanceSrc = sliceBetween(appSrc, 'function createScanGuidance()', '/* SCAN-GUIDANCE-END */');
 check('WIRE guidance: poor-light is the FIRST cause (a carried diag can never rewrite the headline) and its line names the fix',

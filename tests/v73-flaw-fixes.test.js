@@ -76,9 +76,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ================= RELEASE coherence ============================ */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v112 shell (v111 named pin change: the shell carries the release stamp) (v112 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v113 shell (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v112'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v113'") !== -1 &&
   html.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
@@ -531,17 +531,17 @@ check('PROVIDER MICRO-FIX the return path extracts the provider refusal BEFORE t
     function typedResp(ct) {
       return { ok: true, status: 200, headers: { get: function (h) { return String(h).toLowerCase() === 'content-type' ? ct : null; } }, clone: function () { return this; } };
     }
-    const goodTypes = { './': 'text/html', './index.html': 'text/html', './styles.css': 'text/css', './app.js': 'application/javascript', './biometrics.js': 'application/javascript', './manifest.webmanifest': 'application/manifest+json', './icons/icon-192.png': 'image/png', './icons/icon-512.png': 'image/png', './icons/icon-180.png': 'image/png' };
+    const goodTypes = { './': 'text/html', './index.html': 'text/html', './styles.css': 'text/css', './app.js': 'application/javascript', './biometrics.js': 'application/javascript', './manifest.webmanifest': 'application/manifest+json', './icons/icon-192.png': 'image/png', './icons/icon-180.png': 'image/png' };
     const portal = await runInstall(function (entry) {
       return Promise.resolve(typedResp(entry === './app.js' ? 'text/html' : (goodTypes[entry] || 'text/html'))); // the portal page for app.js
     });
-    check('S1-F5 MICRO-FIX BEHAVIOUR install with a portal page served for ./app.js: that file is NOT cached, the other 8 shell files are, install completes',
+    check('S1-F5 MICRO-FIX BEHAVIOUR install with a portal page served for ./app.js: that file is NOT cached, the other 7 shell files are, install completes' /* P3b/G2: icon-512 left the precache, so the shell is 8 entries */,
       portal.state.err === null && portal.state.skipped === true &&
       !portal.stored.has('https://biom.test/app.js') &&
       portal.stored.has('https://biom.test/') && portal.stored.has('https://biom.test/index.html') &&
       portal.stored.has('https://biom.test/styles.css') && portal.stored.has('https://biom.test/biometrics.js') &&
       portal.stored.has('https://biom.test/manifest.webmanifest') && portal.stored.has('https://biom.test/icons/icon-192.png') &&
-      portal.stored.size === 8,
+      portal.stored.size === 7,
       'cached=' + Array.from(portal.stored.keys()).join(','));
     const flaky = await runInstall(function (entry) {
       if (entry === './styles.css') return Promise.reject(new Error('network down'));
@@ -549,7 +549,7 @@ check('PROVIDER MICRO-FIX the return path extracts the provider refusal BEFORE t
     });
     check('S1-F5 MICRO-FIX BEHAVIOUR one shell file failing to load does not fail install: it is skipped, the rest are cached',
       flaky.state.err === null && flaky.state.skipped === true &&
-      !flaky.stored.has('https://biom.test/styles.css') && flaky.stored.has('https://biom.test/app.js') && flaky.stored.size === 8);
+      !flaky.stored.has('https://biom.test/styles.css') && flaky.stored.has('https://biom.test/app.js') && flaky.stored.size === 7);
   }
 
   /* ---- MICRO-FIX B BEHAVIOUR: the return-path mode gate,

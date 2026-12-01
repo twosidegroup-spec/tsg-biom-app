@@ -49,13 +49,13 @@ const buildTxt = fs.readFileSync(path.join(root, 'build.txt'), 'utf8').trim();
 const engineSrc = fs.readFileSync(path.join(root, 'biometrics.js'));
 
 /* ---------- stamps ---------- */
-check('VERSION app, shell and chain agree at v95 data / v112 shell',
+check('VERSION app, shell and chain agree at v95 data / v113 shell',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 || appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1);
-check('STAMP this release is v112 in sw.js, app.js and build.txt (the three move together)',
-  swSrc.indexOf("const BUILD = 'v112';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v112';") !== -1 &&
-  appSrc.indexOf("var BUILD_STAMP = 'v112';") !== -1 &&
-  buildTxt === 'v112');
+check('STAMP this release is v113 in sw.js, app.js and build.txt (the three move together)',
+  swSrc.indexOf("const BUILD = 'v113';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v113';") !== -1 &&
+  appSrc.indexOf("var BUILD_STAMP = 'v113';") !== -1 &&
+  buildTxt === 'v113');
 
 /* ---------- engine frozen ---------- */
 check('ENGINE biometrics.js SHA-256 is the frozen build',

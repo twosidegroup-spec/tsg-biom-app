@@ -394,6 +394,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .qa-tile span{text-align:center;line-height:1.3}
 .qa-tile:hover svg{border-color:var(--blue)}
 .qa-tile:active svg{transform:scale(.93)}
+.qa-tile:disabled{opacity:.45;cursor:default}
+.qa-tile:disabled:active svg{transform:none}
 /* Activity rows: NO divider lines — spacing alone separates
    them. Tinted circle icon, semibold title, grey meta, bold
    right amount, status pill. */

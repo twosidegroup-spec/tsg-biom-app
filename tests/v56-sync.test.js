@@ -257,7 +257,10 @@ async function engineTests() {
     sent.length === 3 && isSealedCore(sent[1].body) &&
     JSON.stringify(sent[1].body).indexOf('QUJD') === -1 && JSON.stringify(sent[1].body).indexOf('R0hJ') === -1 &&
     deepEq(await openCore(sent[1].body), B.syncProfileRecord(PERSON, 1764000000000)));
-  check('UP the status line reports the sync', /^Last synced .* · 0 queued$/.test(m.engine.statusText()), m.engine.statusText());
+  /* v113 PIN CHANGE (named): the owner status line now also
+     names the running build (owner-visible outbox truth) — the
+     suffix is part of the line, so the pin extends to it. */
+  check('UP the status line reports the sync', /^Last synced .* · 0 queued · Build v56$/.test(m.engine.statusText()), m.engine.statusText());
 
   /* profile dedupe: the latest bank per Biom ID wins.
      v88 PIN CHANGE (named): instant sync fires the first
