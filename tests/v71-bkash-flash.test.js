@@ -50,9 +50,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v71 rail content below is unchanged)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v71 rail content below is unchanged)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   html.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
@@ -109,7 +109,7 @@ check('SW install caches the whole shell and activate still clears older shells 
    ASSET_CACHE — never from the shell cache. */
 check('SW vendor and models are cache-first in the v116 asset cache (the v68 assembly path is untouched) (v116 named pin change)',
   swSrc.indexOf("url.pathname.indexOf('/models/') !== -1") !== -1 && swSrc.indexOf("url.pathname.indexOf('/vendor/') !== -1") !== -1 &&
-  swSrc.indexOf("const ASSET_CACHE = 'tsg-biom-assets-v116';") !== -1 &&
+  swSrc.indexOf("const ASSET_CACHE = 'tsg-biom-assets-v118';") !== -1 &&
   swSrc.indexOf('caches.open(ASSET_CACHE)') !== -1);
 
 /* ---------- ORDER 1: splash + coherence + update delivery -------- */

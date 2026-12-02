@@ -74,9 +74,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------------- version coherence ---------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
@@ -190,9 +190,9 @@ check('GATE warm failure ends the invocation fail-closed with the detector wordi
   termScan.indexOf('if (gateEnded) return null;') !== -1);
 check('GATE a cancel during the warm wait ends the invocation through the same gateEnded path',
   termScan.indexOf('if (control.cancelled) { gateEnded = true; return null; }') !== -1);
-check('GATE the gated chain keeps the v79 blocked-ID await ahead of the lookup and the v82 peopleReady stream call',
+check('GATE the gated chain keeps the v79 blocked-ID await ahead of the lookup and the v82 peopleReady stream call (v118 named pin change: the stream call now runs through runTermAttempt — genuine bank first, Safety-hand bank on a judged non-verify — with the attempt target in the person position; the peopleReady tail and the empty in-stream list are unchanged)',
   termScan.indexOf('return Sync.ensureBlockedIds();') !== -1 &&
-  termScan.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), person, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady })") !== -1);
+  termScan.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), target, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady })") !== -1);
 
 /* ---------------- wallet gate ---------------- */
 const walletRun = sliceBetween(appSrc, 'function runWalletScan()', 'function hideWalletScan()');
@@ -226,7 +226,13 @@ check('SCOPE the warm gate exists at exactly four call sites (terminal arm conti
      paid leftover warm-up inside its timed span. The count
      moves 3 -> 4 for exactly that one added gate; the
      definition stays single. */
-  (appSrc.match(/Pipeline\.whenWarm\(\)/g) || []).length === 4 &&
+  /* v118 PIN CHANGE (named openly): the enrolment Safety-hand
+     capture is a fifth gated capture — the same burst machinery
+     as the enrolment capture it follows, so it takes the same
+     warm gate for the same reason (its burst must not pay
+     leftover warm-up). The count moves 4 -> 5 for exactly that
+     one added gate; the definition stays single. */
+  (appSrc.match(/Pipeline\.whenWarm\(\)/g) || []).length === 5 &&
   (appSrc.match(/whenWarm: function/g) || []).length === 1);
 check('SCOPE enrolment is gated (v98) and the top-up scan start is NOT gated (its span is the registration band, v82)',
   sliceBetween(appSrc, 'function runPalmCapture()', 'function renderTermPeople()').indexOf('Pipeline.whenWarm()') !== -1 &&

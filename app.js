@@ -6,6 +6,28 @@
   var STORES = ['GreenCare Pharmacy (CVS)', 'FreshMart Supermarket', 'UrbanStyle Retail', 'City Centre Mall'];
   var PAY_STATUS = 'Biometric Authorised — Pending Provider Settlement';
 
+  /* v118 (anti-robbery security round): the SHARED payment-hold
+     constants — identical values in the API and this app, fixed
+     by the v118 contract. A demo payment at or above
+     HOLD_THRESHOLD_BDT enters HELD at creation (locally and on
+     the server); an amount-held payment releases after
+     HOLD_WINDOW_MS. A duress-held payment never auto-releases:
+     only the customer's own cancel or the owner's cancel moves
+     it. The local entry state mirrors the server's exactly. */
+  var HOLD_THRESHOLD_BDT = 10000;
+  var HOLD_WINDOW_MS = 7200000; // 2 hours
+  /* The local state a freshly created demo payment carries:
+     'held' when the authorisation was a duress pass OR the
+     amount reaches the shared threshold, else 'settled'. */
+  function payStateAtCreation(duress, amount) {
+    return (duress === true || Number(amount) >= HOLD_THRESHOLD_BDT) ? 'held' : 'settled';
+  }
+  function payHeldReasonAtCreation(duress, amount) {
+    if (duress === true) return 'duress';
+    if (Number(amount) >= HOLD_THRESHOLD_BDT) return 'amount';
+    return null;
+  }
+
   /* ---------------- Data migration (standing order, 2026-11-23) -----
      "from now keep data dont wipe": an app update NEVER clears the
      on-device store. When APP_DATA_VERSION moves, the stored people,
@@ -478,7 +500,7 @@
      the running side of the shell freshness probe below, and
      it must equal sw.js's BUILD and build.txt (pinned by
      tests/v103-shell-selfupdate.test.js). */
-  var BUILD_STAMP = 'v116';
+  var BUILD_STAMP = 'v118';
   /* ---------------- boot splash lifecycle (v71, rebuilt v75) ------
      index.html stamps its build in <meta name="biom-build"> and
      paints a neutral boot splash before any app code runs.
@@ -1424,12 +1446,89 @@
          actually was) is what the next diagnosis runs on. */
       var qualityWire = qualityShapeOf(fields && fields.quality);
       if (qualityWire) rec.quality = qualityWire;
+      /* v118: a duress money-auth rides its record as an
+         app-side extra, exactly like spoof/quality above —
+         the frozen engine record has no duress field, and the
+         server shapes it again on arrival (records.js). Rides
+         only when exactly true, so every other scan record
+         stays byte-identical. */
+      if (fields && fields.duress === true) rec.duress = true;
+      if (scanTrackCapture) { var tc = scanTrackCapture; scanTrackCapture = null; try { tc(rec); } catch (e) {} }
       ensureLoaded().then(function () {
         queue.push({ type: 'scan', record: rec });
         persist();
         scheduleFlush();
       });
       return true;
+    }
+    /* v118: noteScanTracked — noteScan, plus a promise for the
+       record's LANDING. Recovery's claim step must hand the
+       server the id of the identify scan that actually landed
+       (the claim handler looks the record up by id and checks
+       its evidence), and that id is minted inside fillRecord,
+       where an ordinary caller cannot see it. This variant
+       captures the record noteScan mints, registers a landing
+       waiter for its id (settled by dropItem as the item
+       leaves the queue), and drives a flush. It resolves with
+       the record id once the scan has landed, and with null
+       when the note was refused locally, the item was dropped
+       or refused, or two minutes pass without a landing — the
+       claim then simply cannot proceed, and recovery says so.
+       noteScan itself is untouched: every existing caller
+       keeps its exact behaviour and return value. */
+    var scanTrackCapture = null;
+    var scanLandingWaiters = {};
+    function settleScanWaiter(id, landed) {
+      var ws = scanLandingWaiters[id];
+      if (!ws) return;
+      delete scanLandingWaiters[id];
+      ws.forEach(function (fn) { try { fn(landed); } catch (e) {} });
+    }
+    function noteScanTracked(fields) {
+      return new Promise(function (resolve) {
+        var settled = false;
+        var done = function (v) { if (!settled) { settled = true; resolve(v); } };
+        var captured = null;
+        scanTrackCapture = function (rec) { captured = rec; };
+        var ok = false;
+        try { ok = noteScan(fields); } catch (e) { ok = false; }
+        scanTrackCapture = null;
+        if (!ok || !captured || typeof captured.id !== 'string') { done(null); return; }
+        var id = captured.id;
+        (scanLandingWaiters[id] = scanLandingWaiters[id] || []).push(function (landed) { done(landed ? id : null); });
+        setTimeout(function () { settleScanWaiter(id, false); }, 120000);
+        flush();
+      });
+    }
+    /* v118: the profile core gains the duress bank and the
+       limits mirror. syncProfileRecord is frozen engine code
+       and cannot carry them, so they are shaped HERE, at the
+       one point every emit passes through (noteProfile and
+       the assign core builder both call this). Additive
+       discipline: the duress lists ride only when the person
+       carries a duress bank holding template strings; the
+       limits mirror rides only when the person carries a
+       limits object (every profile this app creates does),
+       shaped { perTx, daily } with number-or-null per field —
+       the exact shape the API's shapeProfile whitelists. A
+       person with neither emits a byte-identical core. The
+       duress strings here are the person's in-memory
+       (unsealed) templates; the seal path
+       (deps.encryptProfileCore) seals them together with the
+       main bank before anything is queued. */
+    function coreMoneyOrNull(v) { return typeof v === 'number' && isFinite(v) ? Math.round(v * 100) / 100 : null; }
+    function augmentProfileCore(core, person) {
+      if (!core || !person || typeof person !== 'object') return core;
+      var db = person.duressBank;
+      if (db && typeof db === 'object') {
+        var dc = Array.isArray(db.edccCodes) ? db.edccCodes.filter(function (s) { return typeof s === 'string' && !!s; }) : [];
+        var dn = Array.isArray(db.neuralEmbeddings) ? db.neuralEmbeddings.filter(function (s) { return typeof s === 'string' && !!s; }) : [];
+        if (dc.length || dn.length) { core.duressEdccCodes = dc; core.duressNeuralEmbeddings = dn; }
+      }
+      if (person.limits && typeof person.limits === 'object') {
+        core.limits = { perTx: coreMoneyOrNull(person.limits.perTx), daily: coreMoneyOrNull(person.limits.daily) };
+      }
+      return core;
     }
     var profileNoteSeq = 0;
     var profilePushedSeq = {};
@@ -1483,6 +1582,7 @@
       var np = prefs();
       if (np.deviceId) item.notedUnder = np.deviceId;
       if (mark && mark.reemit) item.reemit = true;
+      if (mark && mark.reenrolNext) item.reenrolNext = true; // v118: recovery re-enrol — the flush stamps reenrol:true on this item's body
       queue.push(item);
       persist();
       scheduleFlush();
@@ -1527,6 +1627,17 @@
       if (!active()) return false;
       var core = deps.B.syncProfileRecord(person, deps.now());
       if (!core) return false;
+      core = augmentProfileCore(core, person); // v118: duress bank + limits mirror ride the core
+      /* v118 (recovery re-enrol): a person created by the
+         owner-approved recovery path carries reenrolNext —
+         its FIRST emit must carry reenrol:true so the server
+         judges it under the recovery grant instead of the
+         ownership refusal. The flag rides the queued ITEM
+         (persisted with the outbox, like notedUnder/reemit),
+         and the flush stamps it onto the posted body. */
+      if (person && person.reenrolNext === true) {
+        mark = Object.assign({}, mark || {}, { reenrolNext: true });
+      }
       /* v116: a profile still waiting for its server-assigned
          number has no profile item of its own — the server
          cannot know its temporary ID. Its bank rides the
@@ -1619,6 +1730,118 @@
       });
       return true;
     }
+    /* ---------- v118: demo payments ----------
+       A Biom Pay demo payment is noted at authorisation with
+       the SAME id the local transaction carries (one id across
+       local entry, outbox and server), and the flush POSTs it
+       to /api/payments/demo under the same signing + sequence
+       discipline as a scan item. The server decides the state
+       (held for duress or at/above the shared threshold,
+       settled otherwise, refused at landing when a limit
+       bites); the local entry mirrors it through the
+       onPaymentState / onPaymentRefused deps and the pull's
+       payStates. notePayment validates the shape strictly —
+       a malformed payment is refused here, never queued. */
+    function notePayment(p) {
+      if (!active()) return false;
+      if (!p || typeof p.id !== 'string' || !p.id || typeof p.biomId !== 'string' || !p.biomId) return false;
+      if (typeof p.amount !== 'number' || !isFinite(p.amount) || p.amount <= 0) return false;
+      var rec = {
+        id: p.id, biomId: p.biomId, amount: Math.round(p.amount * 100) / 100,
+        store: typeof p.store === 'string' ? p.store.slice(0, 128) : '',
+        ts: typeof p.ts === 'number' && isFinite(p.ts) && p.ts > 0 ? p.ts : deps.now(),
+        duress: p.duress === true
+      };
+      ensureLoaded().then(function () {
+        queue.push({ type: 'payment', record: rec });
+        persist();
+        scheduleFlush();
+      });
+      return true;
+    }
+    /* v118: one signed DIRECT call — the assignProfile pattern
+       (bootstrap when uncredentialed, sign at the next
+       sequence, commit the sequence exactly when the server
+       consumed it), serialised through the wiring's write
+       lock when one is provided. Resolves { status, body } or
+       null when no answer could be had (sync inactive, no
+       credential, a network failure). */
+    function signedDirect(itemType, path, bodyObj) {
+      if (!active()) return Promise.resolve(null);
+      var run = function () {
+        return (async function () {
+          var p = prefs();
+          var base = String(p.endpoint || '').replace(/\/+$/, '');
+          if (!credentialed(p) && p.deviceKey && deps.saveCredential) { await bootstrap('no-credential'); p = prefs(); }
+          if (!credentialed(p)) return null;
+          var auth = await authHeaders({ type: itemType }, bodyObj, true);
+          var res = null;
+          try { res = await deps.fetchFn(base + path, { method: 'POST', headers: auth.headers, body: JSON.stringify(bodyObj) }); }
+          catch (e) { return null; }
+          if (!res) return null;
+          if (res.status >= 200 && res.status < 300) commitSeq(auth.seq); else commitSeqIfConsumed(res, auth.seq);
+          var j = await readJsonSafe(res);
+          learnEpoch(j && j.resetEpoch);
+          return { status: res.status, body: j };
+        })().catch(function () { return null; });
+      };
+      if (deps.withWriteLock) return deps.withWriteLock(run);
+      return run();
+    }
+    /* v118: cancel one of this wallet's own held demo payments
+       (the Activity entry's Cancel action). A direct signed
+       POST — not an outbox item: the customer is looking at
+       the entry and needs the answer now. On a 200 the
+       returned view reconciles the local entry through the
+       same onPaymentState dep the flush uses. */
+    function cancelPayment(id) {
+      if (typeof id !== 'string' || !id) return Promise.resolve(null);
+      return signedDirect('payment-cancel', '/api/payments/demo/cancel', { id: id }).then(function (r) {
+        if (r && r.status === 200 && r.body && r.body.payment && deps.onPaymentState) { try { deps.onPaymentState(r.body.payment); } catch (e) {} }
+        return r;
+      });
+    }
+    /* v118 (cross-device recovery): claim a profile for THIS
+       device on the evidence of a just-landed identify scan.
+       On success the versions map is seeded with the claim's
+       returned version, exactly as an assign seeds it, so the
+       recovered person's next emit bases on the truth. */
+    function claimProfile(biomId, scanId, hand) {
+      if (typeof biomId !== 'string' || !biomId || typeof scanId !== 'string' || !scanId) return Promise.resolve(null);
+      return signedDirect('claim', '/api/profiles/claim', { biomId: biomId, scanId: scanId, hand: (hand === 'left' || hand === 'right') ? hand : null }).then(function (r) {
+        if (r && r.body && r.body.ok === true && typeof r.body.version === 'number') {
+          return ensureVersions().then(function () {
+            if (versions) { versions[biomId] = r.body.version; persistVersions(); }
+            return r;
+          });
+        }
+        return r;
+      });
+    }
+    /* v118 (cross-device recovery): the recovery download —
+       every stored profile's sealed banks, read with the
+       device credential (unsigned, like the summary GET). The
+       wiring keeps the rows IN MEMORY ONLY, opens the ones its
+       vault key fits, and stores nothing but the matched
+       person's row. Resolves the parsed body or null. */
+    function fetchBanks() {
+      if (!active()) return Promise.resolve(null);
+      return (async function () {
+        var p = prefs();
+        var base = String(p.endpoint || '').replace(/\/+$/, '');
+        if (!credentialed(p) && p.deviceKey && deps.saveCredential) { await bootstrap('no-credential'); p = prefs(); }
+        if (!credentialed(p)) return null;
+        var auth = await authHeaders({ type: 'banks' }, null, false);
+        var res = null;
+        try { res = await deps.fetchFn(base + '/api/profiles/banks', { method: 'GET', headers: auth.headers }); }
+        catch (e) { return null; }
+        if (!res || res.status !== 200) return null;
+        var j = await readJsonSafe(res);
+        learnEpoch(j && j.resetEpoch);
+        return j && Array.isArray(j.profiles) ? j : null;
+      })().catch(function () { return null; });
+    }
+
     /* v81: withdrawal — drop every queued research bundle and
        persist, resolving the number removed. Frames already
        sent are deleted server-side by researchId (the API's
@@ -1808,7 +2031,7 @@
         if (deps.appVersion) headers['x-app-version'] = deps.appVersion;
         if (!sign || !deps.signRequest) return Promise.resolve({ headers: headers, seq: null });
         var seq = (deps.getSeq ? deps.getSeq() : 0) + 1;
-        var path = item.type === 'scan' ? '/api/scans' : item.type === 'research' ? '/api/research/frames' : item.type === 'assign' ? '/api/profiles/assign' : '/api/profiles';
+        var path = item.type === 'scan' ? '/api/scans' : item.type === 'research' ? '/api/research/frames' : item.type === 'assign' ? '/api/profiles/assign' : item.type === 'payment' ? '/api/payments/demo' : item.type === 'payment-cancel' ? '/api/payments/demo/cancel' : item.type === 'claim' ? '/api/profiles/claim' : '/api/profiles';
         return Promise.resolve()
           .then(function () { return deps.signRequest(p.deviceSecret, p.deviceId, seq, 'POST', path, bodyObj); })
           .then(function (sig) {
@@ -1871,6 +2094,12 @@
     function dropItem(item) {
       var ix = queue ? queue.indexOf(item) : -1;
       if (ix !== -1) queue.splice(ix, 1);
+      /* v118: a scan item leaving the queue settles any landing
+         waiter registered for its record (recovery's claim
+         evidence) — landed only when the flush's success
+         branch marked the item so; every other exit (refusal,
+         drop) settles it as not landed. */
+      if (item && item.type === 'scan' && item.record && typeof item.record.id === 'string') settleScanWaiter(item.record.id, item.__landed === true);
     }
     /* v110: a parked item is a profile emit the server has
        definitively refused (ownership). It stays IN the
@@ -2045,11 +2274,11 @@
             continue;
           }
           var isProfile = item.type === 'profile' || item.type === 'tombstone';
-          var url = base + (item.type === 'research' ? '/api/research/frames' : isProfile ? '/api/profiles' : '/api/scans');
+          var url = base + (item.type === 'research' ? '/api/research/frames' : isProfile ? '/api/profiles' : item.type === 'payment' ? '/api/payments/demo' : '/api/scans');
           var bodyObj = item.record;
           if (isProfile && deps.loadVersions) {
             bodyObj = Object.assign({}, item.record, { baseVersion: knownVersion(item.record.biomId) });
-            if (item.type === 'profile' && tombstonedIds[item.record.biomId]) bodyObj.reenrol = true;
+            if (item.type === 'profile' && (tombstonedIds[item.record.biomId] || item.reenrolNext)) bodyObj.reenrol = true;
             /* v106 (Item 3): the device class rides the profile
                write too, so the stored bank states which class
                of device last wrote it. */
@@ -2074,6 +2303,7 @@
           if (res && res.status >= 200 && res.status < 300) {
             retryAttempt = 0; // v88: an accepted item resets the backoff ladder
             commitSeq(auth.seq);
+            if (item.type === 'scan') item.__landed = true; // v118: dropItem settles landing waiters from this mark
             dropItem(item);
             /* v110: a landed profile write heals the ownership
                truth when no parked emit remains — the status
@@ -2098,6 +2328,16 @@
                 persistVersions();
                 persistTombstones(); // v100 (Part 6a): the knowledge is persisted, not just remembered
               }
+            }
+            if (item.type === 'payment') {
+              /* v118: the landed payment's view is the local
+                 entry's truth — held or settled exactly as the
+                 server decided (duress, the amount threshold,
+                 its lazy settle) — and the wiring reconciles
+                 its transactions row from it. */
+              var pack = await readJsonSafe(res);
+              learnEpoch(pack && pack.resetEpoch);
+              if (pack && pack.payment && deps.onPaymentState) { try { deps.onPaymentState(pack.payment); } catch (e) {} }
             }
             /* v78: a profile write for the blocked ID just went
                through — the block was lifted server-side (an
@@ -2192,6 +2432,24 @@
             commitSeq(auth.seq);
             dropItem(item);
             lastError = 'research upload refused by the server — bundle dropped';
+            await persist();
+            continue;
+          }
+          if (item.type === 'payment' && res && res.status === 422 && errBody && (errBody.code === 'LIMIT_PER_TX' || errBody.code === 'LIMIT_DAILY')) {
+            /* v118: a limit refusal discovered only at landing
+               — the server's effective limits (the profile's
+               own, or its ceilings when the profile sets none)
+               can refuse a payment the local flow created in
+               good faith offline. The payment can never land
+               as-is, so: the sequence WAS consumed (auth
+               passed), the item is DROPPED (no retry storm),
+               and the wiring reverses the local entry — marks
+               it refused and undoes its local effect — through
+               the onPaymentRefused dep. */
+            commitSeq(auth.seq);
+            dropItem(item);
+            lastError = 'payment refused by a server limit — the local entry was reversed';
+            if (deps.onPaymentRefused) { try { deps.onPaymentRefused(item.record, errBody); } catch (e) {} }
             await persist();
             continue;
           }
@@ -2565,6 +2823,15 @@
             }
             else if (row.blocked !== true && blockedIds[row.biomId]) { delete blockedIds[row.biomId]; blockedIdsChanged = true; }
           }
+          /* v118: the lean row's payStates reconcile this
+             device's local payment entries for that profile —
+             an admin cancel or a lazy settle reaches the
+             customer's Activity here. The wiring owns the
+             transactions store (unknown ids are ignored
+             there); the engine only carries the truth to it. */
+          if (Array.isArray(row.payStates) && row.payStates.length && deps.onPayStates) {
+            try { deps.onPayStates(row.biomId, row.payStates); } catch (e) {}
+          }
           if (row.deleted && row.version > knownVersion(row.biomId)) {
             freshTombstones[row.biomId] = true; // v102: learned as news by this pull — never a heal candidate
             tombstonedIds[row.biomId] = true;
@@ -2690,6 +2957,7 @@
     function assignCoreOf(person) {
       var core = deps.B.syncProfileRecord(person, deps.now());
       if (!core) return null;
+      core = augmentProfileCore(core, person); // v118: an assign core carries the duress bank + limits mirror too
       /* The assign route REFUSES a body carrying a biomId —
          assignment means the client does not choose. The
          record stored server-side gets the allocated ID. */
@@ -3182,7 +3450,9 @@
       persist();
     }
     return {
-      noteScan: noteScan, noteProfile: noteProfile, flush: flush, pull: pull,
+      noteScan: noteScan, noteScanTracked: noteScanTracked, noteProfile: noteProfile, flush: flush, pull: pull,
+      notePayment: notePayment, cancelPayment: cancelPayment,
+      claimProfile: claimProfile, fetchBanks: fetchBanks,
       serverProfile: serverProfile,
       assignProfile: assignProfile, noteAssignment: noteAssignment,
       presence: presence, adoptEpoch: adoptEpoch, ensureEpoch: ensureEpoch,
@@ -3580,6 +3850,13 @@
       });
     },
     onProfileConflict: function () { renderSyncStatus(); },
+    /* v118: demo-payment reconciliation — the engine hands the
+       wiring the server's payment truth (a landed payment's
+       view, a landing refusal, a pull's payStates) and the
+       wiring owns the transactions store it lands on. */
+    onPaymentState: function (view) { applyServerPayView(view); },
+    onPaymentRefused: function (record) { reverseRefusedPayment(record); },
+    onPayStates: function (biomId, states) { applyPulledPayStates(biomId, states); },
     fetchFn: function (url, opts) { return fetchWithTimeout(url, opts, 20000); }, // v77: bounded — a stalled sync can never hang the app
     /* v88: the indicator's offline leg reads the browser's own
        connectivity flag through this dep (the engine stays pure). */
@@ -3996,7 +4273,11 @@
   function noteMoneyProfile(person) {
     if (!person || !person.id) return Promise.resolve(false);
     return DB.all('transactions').then(function (txs) {
-      var mine = (Array.isArray(txs) ? txs : []).filter(function (t) { return t && t.personId === person.id; });
+      /* v118: a payment the server refused at landing, or one
+         that was cancelled while held, never settled — it is
+         not part of the person's pay mirror. Records written
+         before v118 carry no payState and mirror as before. */
+      var mine = (Array.isArray(txs) ? txs : []).filter(function (t) { return t && t.personId === person.id && t.payState !== 'refused' && t.payState !== 'cancelled'; });
       mine.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
       var copy = {};
       Object.keys(person).forEach(function (k) { copy[k] = person[k]; });
@@ -4005,6 +4286,56 @@
       return true;
     }).catch(function () { return false; });
   }
+  /* ---------------- v118 demo-payment reconciliation --------------
+     The wiring half of the sync engine's payment deps. The
+     server is the state truth for a demo payment (held /
+     settled / cancelled / refused); the local transactions row
+     mirrors it by id. Unknown ids are ignored — a payment this
+     device never created is not this device's business. The
+     local "balance effect" of a Biom Pay is its record: the
+     demo wallet balance is never debited by a pay (the shipped
+     rule), so a reversal is exactly the state change — a
+     refused or cancelled payment drops out of the merchant
+     receipts (merchantBalanceSummary) and the pays mirror
+     (noteMoneyProfile) from this moment. */
+  function applyServerPayView(view) {
+    if (!view || typeof view.id !== 'string' || !view.id || typeof view.state !== 'string' || !view.state) return Promise.resolve(false);
+    return DB.get('transactions', view.id).then(function (tx) {
+      if (!tx) return false;
+      var changed = false;
+      if (tx.payState !== view.state) { tx.payState = view.state; changed = true; }
+      if (typeof view.heldReason === 'string' && view.heldReason && tx.heldReason !== view.heldReason) { tx.heldReason = view.heldReason; changed = true; }
+      if (typeof view.releaseAt === 'number' && isFinite(view.releaseAt) && tx.releaseAt !== view.releaseAt) { tx.releaseAt = view.releaseAt; changed = true; }
+      if (!changed) return false;
+      return DB.put('transactions', tx).then(function () {
+        try { if ($('page-activity') && $('page-activity').classList.contains('active')) renderActivity(); } catch (e) {}
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+  function reverseRefusedPayment(record) {
+    if (!record || typeof record.id !== 'string' || !record.id) return Promise.resolve(false);
+    return DB.get('transactions', record.id).then(function (tx) {
+      if (!tx || tx.payState === 'refused') return false;
+      tx.payState = 'refused';
+      return DB.put('transactions', tx).then(function () {
+        try { if ($('page-activity') && $('page-activity').classList.contains('active')) renderActivity(); } catch (e) {}
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+  function applyPulledPayStates(biomId, states) {
+    if (!Array.isArray(states)) return Promise.resolve(0);
+    var chain = Promise.resolve(0);
+    states.forEach(function (s) {
+      chain = chain.then(function (n) {
+        if (!s || typeof s.id !== 'string' || typeof s.state !== 'string') return n;
+        return applyServerPayView({ id: s.id, state: s.state }).then(function (did) { return n + (did ? 1 : 0); });
+      });
+    });
+    return chain;
+  }
+
   /* ---------------- v71 bKash sandbox rail ------------------------------
      The Phase E rail, sandbox scope (Chairman's order 2026-11-26
      13:05). The palm authorisation is unchanged and still gates
@@ -4547,19 +4878,84 @@
     if (!Vault._deriveCache[id]) Vault._deriveCache[id] = B.vaultDeriveBankKey(Vault.key, id);
     return Vault._deriveCache[id];
   }
+  /* v118: the duress ("Safety hand") bank rides the person as
+     duressBank { edccCodes, neuralEmbeddings } and is sealed
+     through the SAME machinery as the main bank — the same
+     per-Biom-ID derived key (vaultDerive), the same envelope
+     (B.bankEncryptString / B.bankDecryptString), the same kid.
+     The frozen engine's bank functions cover palmProfile only,
+     so these transforms mirror the funnel's own discipline
+     exactly: total functions — any failure resolves the row
+     unchanged, so a crypto problem degrades to the encoded
+     form and never breaks a save or a load. */
+  function duressRefsOf(person) {
+    var db = person && typeof person === 'object' ? person.duressBank : null;
+    if (!db || typeof db !== 'object') return null;
+    var refs = [];
+    if (Array.isArray(db.edccCodes)) db.edccCodes.forEach(function (s, i) { if (typeof s === 'string') refs.push({ arr: db.edccCodes, idx: i }); });
+    if (Array.isArray(db.neuralEmbeddings)) db.neuralEmbeddings.forEach(function (s, i) { if (typeof s === 'string') refs.push({ arr: db.neuralEmbeddings, idx: i }); });
+    return refs.length ? refs : null;
+  }
+  function cloneWithDuress(person) {
+    var np = {};
+    Object.keys(person).forEach(function (k) { np[k] = person[k]; });
+    var db = person.duressBank, ndb = {};
+    Object.keys(db).forEach(function (k) { ndb[k] = db[k]; });
+    if (Array.isArray(db.edccCodes)) ndb.edccCodes = db.edccCodes.slice();
+    if (Array.isArray(db.neuralEmbeddings)) ndb.neuralEmbeddings = db.neuralEmbeddings.slice();
+    np.duressBank = ndb;
+    return np;
+  }
+  function sealDuressBank(person) {
+    if (!Vault.ready || !person || typeof person !== 'object' || !duressRefsOf(person)) return Promise.resolve(person);
+    var np = cloneWithDuress(person);
+    var refs = duressRefsOf(np);
+    return vaultDerive(person.id).then(function (bankKey) {
+      var chain = Promise.resolve();
+      refs.forEach(function (r) {
+        chain = chain.then(function () {
+          var cur = r.arr[r.idx];
+          if (B.bankEncIsSealed(cur)) return null;
+          return B.bankEncryptString(cur, bankKey, Vault.kid).then(function (sealed) { r.arr[r.idx] = sealed; }, function () {});
+        });
+      });
+      return chain.then(function () { return np; });
+    }).catch(function () { return person; });
+  }
+  function unsealDuressBank(person) {
+    if (!Vault.ready || !person || typeof person !== 'object' || !duressRefsOf(person)) return Promise.resolve(person);
+    if (!duressRefsOf(person).some(function (r) { return B.bankEncIsSealed(r.arr[r.idx]); })) return Promise.resolve(person);
+    var np = cloneWithDuress(person);
+    var refs = duressRefsOf(np);
+    return vaultDerive(person.id).then(function (bankKey) {
+      var chain = Promise.resolve();
+      refs.forEach(function (r) {
+        chain = chain.then(function () {
+          var cur = r.arr[r.idx];
+          if (!B.bankEncIsSealed(cur)) return null;
+          return B.bankDecryptString(cur, bankKey).then(function (pt) { if (typeof pt === 'string') r.arr[r.idx] = pt; }, function () {});
+        });
+      });
+      return chain.then(function () { return np; });
+    }).catch(function () { return person; });
+  }
+  function duressAnySealed(person) {
+    var refs = duressRefsOf(person);
+    return !!refs && refs.some(function (r) { return B.bankEncIsSealed(r.arr[r.idx]); });
+  }
   /* The DB funnel's two transforms. Both are total: any failure
      resolves the row(s) unchanged, so a crypto problem degrades
      to the encoded form and never breaks a save or a load. */
   function vaultEncryptRow(person) {
     if (!Vault.ready || !person || typeof person !== 'object') return Promise.resolve(person);
     return B.bankEncryptPerson(person, vaultDerive, Vault.kid)
-      .then(function (res) { return res.person; })
-      .catch(function () { return person; });
+      .then(function (res) { return sealDuressBank(res.person); }) // v118: the duress bank seals with the main bank, same pass
+      .catch(function () { return sealDuressBank(person); });
   }
   function vaultDecryptRows(rows) {
     if (!Vault.ready || !Array.isArray(rows) || !rows.length) return Promise.resolve(rows);
     return Promise.all(rows.map(function (row) {
-      if (!row || typeof row !== 'object' || !row.palmProfile) return row;
+      if (!row || typeof row !== 'object' || !row.palmProfile) return unsealDuressBank(row);
       /* v101: bankTemplateState is called under a guard — the
          funnel's contract (above) is that it is TOTAL, but this
          one call sat outside any catch, so a single malformed
@@ -4569,10 +4965,10 @@
          to the row unchanged, exactly like a decrypt failure. */
       var sealed = -1;
       try { sealed = B.bankTemplateState(row).sealed; } catch (e) { sealed = -1; }
-      if (sealed === 0) return row;
+      if (sealed === 0) return unsealDuressBank(row); // v118: the main bank may be plain while the duress bank is sealed — it still opens here
       return B.bankDecryptPerson(row, vaultDerive)
-        .then(function (res) { return res.person; })
-        .catch(function () { return row; });
+        .then(function (res) { return unsealDuressBank(res.person); }) // v118: the duress bank opens with the main bank
+        .catch(function () { return unsealDuressBank(row); });
     }));
   }
   /* v73 (Seat 1 F1): the SYNC seal path fails CLOSED. When the
@@ -4632,14 +5028,14 @@
   };
   Vault.encryptProfileCore = function (core) {
     if (Vault.ready) {
-      return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid).catch(function () {
+      return sealProfileCore(core).catch(function () {
         /* v107: distrust the key and revalidate once, then
            retry the seal a single time on the revived vault. */
         Vault.ready = false; Vault.key = null; Vault._deriveCache = {};
         var reval = (typeof Vault.revalidate === 'function') ? Vault.revalidate() : Promise.resolve(false);
         return reval.then(function (ok) {
           if (!ok || !Vault.ready) return null;
-          return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid).catch(function () { return null; });
+          return sealProfileCore(core).catch(function () { return null; });
         });
       });
     }
@@ -4651,9 +5047,51 @@
     var ensure = (typeof Vault.ensureReady === 'function') ? Vault.ensureReady() : Promise.resolve(false);
     return ensure.then(function (ok) {
       if (!ok || !Vault.ready) return null;
-      return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid);
+      return sealProfileCore(core);
     });
   };
+  /* v118: the core seal, extended to the duress lists. The
+     frozen B.bankEncryptProfileCore seals edccCodes /
+     neuralEmbeddings only; the core's duressEdccCodes /
+     duressNeuralEmbeddings are sealed by sealCoreDuressLists
+     with the SAME derived key and envelope, in the same pass,
+     and the seal stays fail-closed: any failure rejects, so
+     the engine queues nothing rather than mirror a plaintext
+     duress bank. A core without duress lists resolves exactly
+     the pre-v118 seal. (Defined after encryptProfileCore and
+     used through hoisting, so the v73 extraction slice —
+     encryptProfileCore through this point — stays whole.) */
+  function sealProfileCore(core) {
+    return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid).then(function (sealed) {
+      return sealCoreDuressLists(sealed);
+    });
+  }
+  function sealCoreDuressLists(core) {
+    if (!core || typeof core !== 'object') return Promise.resolve(core);
+    var hasD = (Array.isArray(core.duressEdccCodes) && core.duressEdccCodes.length > 0) ||
+      (Array.isArray(core.duressNeuralEmbeddings) && core.duressNeuralEmbeddings.length > 0);
+    if (!hasD) return Promise.resolve(core);
+    var out = {};
+    Object.keys(core).forEach(function (k) { out[k] = core[k]; });
+    out.duressEdccCodes = Array.isArray(core.duressEdccCodes) ? core.duressEdccCodes.slice() : [];
+    out.duressNeuralEmbeddings = Array.isArray(core.duressNeuralEmbeddings) ? core.duressNeuralEmbeddings.slice() : [];
+    var refs = [];
+    out.duressEdccCodes.forEach(function (s, i) { refs.push({ arr: out.duressEdccCodes, idx: i }); });
+    out.duressNeuralEmbeddings.forEach(function (s, i) { refs.push({ arr: out.duressNeuralEmbeddings, idx: i }); });
+    return vaultDerive(core.biomId).then(function (bankKey) {
+      var chain = Promise.resolve();
+      refs.forEach(function (r) {
+        chain = chain.then(function () {
+          if (B.bankEncIsSealed(r.arr[r.idx])) return null;
+          return B.bankEncryptString(r.arr[r.idx], bankKey, Vault.kid).then(function (sealedStr) { r.arr[r.idx] = sealedStr; });
+        });
+      });
+      return chain.then(function () {
+        if (refs.every(function (r) { return B.bankEncIsSealed(r.arr[r.idx]); })) out.enc = 'v1';
+        return out;
+      });
+    });
+  }
   /* The v61 conversion sweep: seal every still-encoded bank in
      the raw store, write back only the rows that changed, then
      re-push the converted banks so the server copies become
@@ -4674,7 +5112,26 @@
           changedIds[rows[i].id] = true;
           return DB._putRaw('people', row);
         }).filter(Boolean);
+        var duressConverted = false;
         return Promise.all(writes).then(function () {
+          /* v118: the same conversion for duress banks — the
+             frozen sweep covers palmProfile only, so a duress
+             bank stored encoded is sealed here, by the same
+             helper the save funnel uses, and re-pushed with
+             the converted banks below. */
+          return DB._allRaw('people').then(function (rawRows) {
+            var dwrites = [];
+            (rawRows || []).forEach(function (row) {
+              var refs = duressRefsOf(row);
+              if (!refs || !refs.some(function (r) { return !B.bankEncIsSealed(r.arr[r.idx]); })) return;
+              dwrites.push(sealDuressBank(row).then(function (sealedRow) {
+                if (sealedRow && sealedRow !== row) { changedIds[row.id] = true; duressConverted = true; return DB._putRaw('people', sealedRow); }
+                return null;
+              }));
+            });
+            return Promise.all(dwrites);
+          }).catch(function () { return null; });
+        }).then(function () {
           var report = {
             ts: Date.now(), banksConverted: res.banksConverted,
             banksAlreadySealed: res.banksAlreadySealed, banksFailed: res.banksFailed,
@@ -4682,7 +5139,7 @@
           };
           Vault.lastConversion = report;
           try { localStorage.setItem(VAULT_REPORT_KEY, JSON.stringify(report)); } catch (e) {}
-          if (!res.banksConverted) return report;
+          if (!res.banksConverted && !duressConverted) return report;
           return DB.all('people').then(function (people) {
             people.forEach(function (p) { if (changedIds[p.id]) Sync.noteProfile(p); });
             return Sync.flush();
@@ -9320,6 +9777,18 @@
       return;
     }
     Cam.stop();
+    /* v118: the Safety-hand offer stands between banking and
+       minting — optional and skippable, in the flow's own
+       style. The step header stays on the palm step (the
+       Safety hand is part of palm enrolment; the three-step
+       header is unchanged). The step's Scan and Skip both
+       continue into mintEnrolledPerson below. */
+    if (!enrollDuress.offered) {
+      enrollDuress.offered = true;
+      enrollDuress.fail = fail;
+      showEnrollSafetyStep();
+      return;
+    }
     /* v116: no pre-mint check remains — the server assigns
        the number inside mintEnrolledPerson (see the v116 note
        above enrolIdGuard's retirement). */
@@ -9338,6 +9807,13 @@
       palmProfile: enroll.palm || null,
       enrolledAt: Date.now()
     };
+    /* v118: the Safety-hand bank captured at the optional
+       enrol step rides the new person (sealed by the vault
+       exactly like the main bank — vaultEncryptRow seals it
+       on the way into the store, and the profile emit carries
+       it as duressEdccCodes / duressNeuralEmbeddings). Absent
+       when the step was skipped. */
+    if (enrollDuress.bank) person.duressBank = enrollDuress.bank;
     /* v85: the bankHealth mark — the ONE additive optional
        field v85 wrote, only on a NEW enrolment whose bank
        the self-check could not confirm (failed / skipped /
@@ -9457,6 +9933,7 @@
           '<b>Demo wallet:</b> Created — balance BDT 0 · Demo money only, not real funds.';
         enroll = { details: null, palm: null, types: { palm: true } };
         enrollHoldout = null; enrollSelfCheck = null; enrollBankWeak = null; enrolBankQuality = null; // v85: self-check state is per-enrolment
+        enrollDuress = { offered: false, bank: null, fail: null, control: null }; // v118: Safety-hand state is per-enrolment too
         /* v69: a fresh enrolment is a thin bank by definition
            (B.palmBankThin — one burst, never strengthened).
            Offer the Strengthen path ONCE, here on the Done
@@ -10027,6 +10504,118 @@
     }); // v98: closes the warm-gate continuation opened above
   }
   $('palmCapture').addEventListener('click', runPalmCapture);
+  /* ---------------- v118 enrolment Safety hand --------------------------
+     The optional step between banking and minting (the offer
+     itself is raised in finishEnrollment). The capture is the
+     enrolment burst machinery itself (streamEnrolPalm) run on
+     this step's own camera card, banking into
+     enrollDuress.bank — the same burst selection and the same
+     PalmNet banking as the main palm, WITHOUT the same-person
+     guard the Strengthen capture uses: the Safety hand is the
+     OTHER hand by design, and a capture of the main hand is
+     refused here with a plain retry line instead. The banked
+     shape is the sync core's list pair ({ edccCodes,
+     neuralEmbeddings }); the vault seals it exactly like the
+     main bank when the person is stored. */
+  var enrollDuress = { offered: false, bank: null, fail: null, control: null };
+  function showEnrollSafetyStep() {
+    $('enroll-palm').classList.add('hidden');
+    $('enroll-safety').classList.remove('hidden');
+    $('safetyMsg').innerHTML = '';
+    $('safetyStatus').textContent = 'Camera not started.';
+    $('enroll-safety').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function startSafetyCamera() {
+    return Cam.start($('safetyVideo'), camFacing.enrollPalm, 'enrollPalm').then(function () {
+      Pipeline.enterScanView();
+      $('safetyScan').disabled = false;
+      $('safetyStatus').textContent = '';
+    }).catch(function (e) { $('safetyMsg').innerHTML = cameraErrorHTML(e); $('safetyStatus').textContent = 'Camera blocked.'; });
+  }
+  function finishEnrollAfterSafety() {
+    $('enroll-safety').classList.add('hidden');
+    Cam.stop();
+    mintEnrolledPerson(enrollDuress.fail);
+  }
+  function runSafetyCapture() {
+    if (palmScanBusy) return;
+    if (!enroll.palm) return;
+    Research.clearBuffer();
+    palmScanBusy = true;
+    moneyCommitBusy = true; // v71 discipline: held until the outcome is fully applied
+    $('safetyScan').disabled = true;
+    $('safetyMsg').innerHTML = '';
+    var control = { cancelled: false, onFrame: function () {} };
+    enrollDuress.control = control;
+    if (Pipeline.warmState() !== 'ready') $('safetyStatus').textContent = 'Getting the scanner ready…';
+    Pipeline.whenWarm().then(function (warm) {
+      if (control.cancelled) { palmScanBusy = false; $('safetyScan').disabled = false; settleCaptureReload(); return; }
+      if (warm !== 'ready') { Pipeline.retryWarm(); palmScanBusy = false; $('safetyScan').disabled = false; $('safetyStatus').textContent = ''; $('safetyMsg').innerHTML = '<div class="error">' + esc(DETECTOR_FAIL_MSG) + ' Nothing was stored.</div>'; Snd.buzz(); settleCaptureReload(); return; }
+      $('safetyStatus').textContent = '';
+      return streamEnrolPalm($('safetyVideo'), $('safetyStatus'), null, null, control).then(function (res) {
+        palmScanBusy = false;
+        if (res.stopped) { $('safetyScan').disabled = false; $('safetyStatus').textContent = 'Capture stopped.'; settleCaptureReload(); return; }
+        if (res.qualityRefusal) {
+          $('safetyMsg').innerHTML = '<div class="error">' + esc(res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was stored.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        if (res.spoof && res.spoof.spoof) {
+          $('safetyMsg').innerHTML = '<div class="error">Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand. Nothing was stored. The Safety hand must be your real other hand, live in front of the camera.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        if (res.detectorFailed) {
+          $('safetyMsg').innerHTML = '<div class="error">' + esc(DETECTOR_FAIL_MSG) + ' Nothing was stored.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        if (!res.burst) {
+          $('safetyMsg').innerHTML = '<div class="error">No sharp open palm was captured' + (res.hint ? ' — last guidance shown: ' + esc(res.hint) : '') + '. Nothing was stored. Show your OTHER open palm to the camera, fingers spread, in good light, and hold it steady, then tap Scan again.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        if (!res.burst.liveness.pass) {
+          $('safetyMsg').innerHTML = '<div class="error">Liveness check failed: ' + esc(res.burst.liveness.reason) + ' Nothing was stored. Use your real hand, held live in front of the camera.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        var sel = B.selectPalmprintBurstCodes(res.results);
+        if (!sel) {
+          $('safetyMsg').innerHTML = '<div class="error">No usable open palm with readable print detail was captured in the burst. Nothing was stored. Show your other palm in good light and try again.</div>';
+          $('safetyScan').disabled = false; settleCaptureReload(); return;
+        }
+        /* The Safety hand is the OTHER hand: a capture of the
+           main hand (both hands known) is refused with a plain
+           retry line — a Safety hand identical to the main
+           palm would protect nobody. */
+        var capHand = B.palmConsensusHand(res.results.map(function (r) { return r.hand; }));
+        var mainHand = B.palmProfileHand(enroll.palm);
+        if (capHand && mainHand && capHand === mainHand) {
+          $('safetyMsg').innerHTML = '<div class="error">That was the same hand as your main palm. The Safety hand must be your other hand — show your other palm and scan again.</div>';
+          $('safetyScan').disabled = false; Snd.buzz(); settleCaptureReload(); return;
+        }
+        var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
+        return PalmNet.embedRois(pickRois).then(function (embs) {
+          var good = (embs || []).filter(function (e) { return !!e; });
+          var bank = good.length ? B.palmnetBankFromEmbeddings(good) : null;
+          enrollDuress.bank = { edccCodes: sel.codes.slice(), neuralEmbeddings: bank ? bank.embeddings.slice() : [] };
+          $('safetyStatus').textContent = 'Safety hand captured.';
+          $('safetyMsg').innerHTML = '<div class="success">Safety hand enrolled' + (capHand ? ' — your ' + capHand + ' hand' : '') + '. Your registration is finishing now.</div>';
+          Snd.chime();
+          settleCaptureReload();
+          finishEnrollAfterSafety();
+        });
+      });
+    }).catch(function (e) {
+      palmScanBusy = false;
+      $('safetyScan').disabled = false;
+      $('safetyMsg').innerHTML = '<div class="error">Safety hand capture failed: ' + esc(e && e.message ? e.message : e) + ' Nothing was stored.</div>';
+      settleCaptureReload();
+    });
+  }
+  $('safetyStart').addEventListener('click', function () { startSafetyCamera(); });
+  $('safetyScan').addEventListener('click', runSafetyCapture);
+  $('safetySkip').addEventListener('click', function () {
+    if (palmScanBusy) return;
+    enrollDuress.bank = null;
+    finishEnrollAfterSafety();
+  });
   /* ---------------- Palm Loyalty (v86) -----------------------------------
      Phase A Step 8.1, app-side half (CD-5): points are an
      append-only EVENT LEDGER on the person record
@@ -10599,7 +11188,32 @@
       // v67: no swap callback — the terminal scan runs on the
       // camera the user chose, start to finish (the v37-v66
       // mid-scan auto-swap is deleted, Chairman's order).
-      var attempt = streamVerifyPalm($('termVideo'), $('termStatus'), person, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady }).then(function (out) {
+      /* v118 (contract §4.5, terminal): the shipped terminal
+         Biom Pay verifies 1:1 against the person the merchant
+         selected (streamVerifyPalm with the peopleReady
+         impostor tail) — the 1:N identify stream serves owner
+         unlock only, an entry-class surface that is never a
+         duress surface. The terminal duress path is therefore
+         the same shape as the wallet's: the genuine bank
+         first; on a judged non-verify of a PAYMENT scan with
+         a Safety-hand bank present, the SAME verify runs once
+         against the selected customer's Safety-hand bank (the
+         strict money rule unchanged). A pass authorises that
+         customer exactly as a genuine pass does; the outcome
+         is stamped duress so the scan record and the payment
+         carry it, and no surface says so. */
+      var runTermAttempt = function (target, isDuress) {
+        return streamVerifyPalm($('termVideo'), $('termStatus'), target, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady }).then(function (out) {
+          var verifiedNow = !!(out && !out.fail && out.r && out.r.ok === true && out.r.verified === true);
+          if (!verifiedNow && !isDuress && amount > 0 && duressRetryable(out)) {
+            var dTarget = personWithDuressTarget(person);
+            if (dTarget) return runTermAttempt(dTarget, true);
+          }
+          if (isDuress && verifiedNow) out.duress = true;
+          return out;
+        });
+      };
+      var attempt = runTermAttempt(person, false).then(function (out) {
         palmScanBusy = false;
         $('termScan').disabled = false;
         return out;
@@ -10658,7 +11272,7 @@
         // terminal log below, from the same outcome values.
         // v79: fieldTest rides when Field Test Mode is on, so the
         // server never counts a test exercise as production abuse.
-        Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: verified ? 'Verified' : 'Denied', fieldTest: fieldModeOn(),
+        Sync.noteScan({ kind: amount > 0 ? 'money-auth' : 'verify', profileName: person.name, biomId: person.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: verified ? 'Verified' : 'Denied', fieldTest: fieldModeOn(), duress: out.duress === true,
           crossEdccId: out.diag ? out.diag.crossEdccId : null, crossEdccScore: out.diag ? out.diag.crossEdccScore : null, crossNeuralId: out.diag ? out.diag.crossNeuralId : null, crossNeuralScore: out.diag ? out.diag.crossNeuralScore : null });
         return logVerification(person, method, out.measured, verified ? 'Verified' : 'Denied').then(function () {
           var html;
@@ -10713,7 +11327,17 @@
                   provider: person.walletProvider, walletMasked: B.maskWalletNumber(person.walletNumber),
                   store: $('termStore').value, amount: amount, method: method, measured: out.measured, status: PAY_STATUS
                 };
+                /* v118: the local state mirrors the server's
+                   at creation (held for a Safety-hand pass or
+                   an amount at the shared threshold), and the
+                   payment is noted to the sync engine under
+                   the SAME id for the server's own landing
+                   decision. */
+                tx.payState = payStateAtCreation(out.duress === true, amount);
+                tx.heldReason = payHeldReasonAtCreation(out.duress === true, amount);
+                if (tx.heldReason === 'amount') tx.releaseAt = tx.ts + HOLD_WINDOW_MS;
                 return DB.put('transactions', tx).then(function () {
+                  Sync.notePayment({ id: tx.id, biomId: person.id, amount: tx.amount, store: tx.store, duress: out.duress === true, ts: tx.ts });
                   /* v67: the paying customer's Inbox event, on
                      the success path only — the payment record
                      now exists. Refused payments (no linked
@@ -10831,6 +11455,53 @@
     return (out && !out.fail && out.r && out.r.verified === true)
       ? { verified: true, personId: personId }
       : { verified: false, personId: null };
+  }
+
+  /* v118: the Safety-hand target — a palmProfile-shaped object
+     built from the person's duress bank, so the EXISTING verify
+     machinery (streamVerifyPalm; the strict money rule
+     unchanged — it is the same engine call with a different
+     target bank) can run against it exactly as against the
+     main bank. The hand is the OTHER hand from the main bank's
+     when that is recorded (the Safety hand is captured from
+     the other hand by construction); unknown stays unknown
+     and the hand gate excludes nobody, as everywhere. Null
+     when the person carries no usable duress bank. The word
+     "duress" never reaches a customer surface — in the app
+     this is the Safety hand, and a payment it authorises
+     looks exactly like any other. */
+  function duressTargetProfile(person) {
+    if (!person || typeof person !== 'object') return null;
+    var db = person.duressBank;
+    if (!db || typeof db !== 'object') return null;
+    var codes = Array.isArray(db.edccCodes) ? db.edccCodes.filter(function (s) { return typeof s === 'string' && !!s; }) : [];
+    var embs = Array.isArray(db.neuralEmbeddings) ? db.neuralEmbeddings.filter(function (s) { return typeof s === 'string' && !!s; }) : [];
+    if (!codes.length && !embs.length) return null;
+    var mainHand = B.palmProfileHand(person.palmProfile);
+    var prof = { v: 4, format: B.PALMPRINT_FORMAT, codes: codes, hand: mainHand === 'left' ? 'right' : mainHand === 'right' ? 'left' : null };
+    if (embs.length) prof.neural = { v: 1, dim: B.PALMNET_EMBED_DIM, model: B.PALMNET_MODEL_ID, embeddings: embs };
+    return prof;
+  }
+  function personWithDuressTarget(person) {
+    var prof = duressTargetProfile(person);
+    if (!prof) return null;
+    var copy = {};
+    Object.keys(person).forEach(function (k) { copy[k] = person[k]; });
+    copy.palmProfile = prof;
+    return copy;
+  }
+  function hasDuressBank(person) { return duressTargetProfile(person) !== null; }
+  /* v118: an outcome the Safety-hand verify may follow — a
+     judged scan that simply did not authorise. A spoof
+     conviction, a quality refusal or a detector failure is a
+     verdict about the PRESENTATION, not about which bank the
+     palm belongs to, and is never retried against the second
+     bank. */
+  function duressRetryable(out) {
+    if (!out || typeof out !== 'object' || out.stopped) return false;
+    if (out.spoof || out.qualityRefusal || out.detectorFailed) return false;
+    if (typeof out.fail === 'string' && out.fail.indexOf('Spoof / Screen Replay') === 0) return false;
+    return true;
   }
 
   /* WALLET ENTRY — v96 (the Chairman's order, 2026-11-29: the
@@ -12075,11 +12746,34 @@
       run: function () {
         return DB.all('people').then(function (people) {
           var fresh = people.find(function (p) { return p.id === me.id; }) || me;
-          return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, people, null, function () {}, walletControl, { strictMoney: true }).then(function (out) {
-            var auth = authFromVerify(out, fresh.id);
-            if (!auth.verified) { walletScanFailed(out); return; }
+          /* v118: the verify runs against the genuine bank
+             first. When it does not authorise and the person
+             carries a Safety-hand bank — and the outcome is a
+             judged non-match, not a spoof / quality / detector
+             refusal (duressRetryable) — the SAME verify runs
+             once against the Safety-hand bank, the strict
+             money rule unchanged. A Safety-hand pass authorises
+             EXACTLY like a genuine pass on every surface; only
+             the scan record (duress: true) and the payment
+             (created held) know the difference. */
+          var payDuress = false;
+          var runPayVerify = function (target, isDuress) {
+            return streamVerifyPalm($('wScanVideo'), $('wScanStatus'), target, people, null, function () {}, walletControl, { strictMoney: true }).then(function (out) {
+              var auth = authFromVerify(out, fresh.id);
+              if (!auth.verified) {
+                if (!isDuress && duressRetryable(out)) {
+                  var dTarget = personWithDuressTarget(fresh);
+                  if (dTarget) return runPayVerify(dTarget, true);
+                }
+                walletScanFailed(out); return;
+              }
+              payDuress = isDuress;
+              return proceedWithPayAuth(out);
+            });
+          };
+          var proceedWithPayAuth = function (out) {
             scanTimerStop('w'); // v74 (Seat 1 fix): freeze first, so the record stamps the shown total
-            Sync.noteScan({ kind: 'money-auth', profileName: fresh.name, biomId: fresh.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Verified' });
+            Sync.noteScan({ kind: 'money-auth', profileName: fresh.name, biomId: fresh.id, hand: out.diag ? out.diag.probeHand : null, edccScore: out.diag ? out.diag.edcc : null, palmnetScore: out.diag ? out.diag.neural : null, result: 'Verified', duress: payDuress });
             /* v100 (Chairman's order, 2026-11-30 01:20): the
                linked-wallet gate is REMOVED — the strict palm
                authorisation above is the whole authority for a
@@ -12101,7 +12795,20 @@
                   provider: fresh.walletProvider, walletMasked: B.maskWalletNumber(fresh.walletNumber),
                   store: store, amount: amount, method: 'palm', measured: out.measured, status: PAY_STATUS
                 };
+                /* v118: the demo payment's local state mirrors
+                   the server's at creation — held when this
+                   authorisation was a Safety-hand pass or the
+                   amount reaches the shared threshold (the
+                   release time rides only for an amount hold;
+                   a Safety-hand hold never auto-releases). The
+                   payment is then noted to the sync engine
+                   under the SAME id, for the server's own
+                   state decision at landing. */
+                tx.payState = payStateAtCreation(payDuress, amount);
+                tx.heldReason = payHeldReasonAtCreation(payDuress, amount);
+                if (tx.heldReason === 'amount') tx.releaseAt = tx.ts + HOLD_WINDOW_MS;
                 return DB.put('transactions', tx).then(function () {
+                  Sync.notePayment({ id: tx.id, biomId: fresh.id, amount: tx.amount, store: tx.store, duress: payDuress, ts: tx.ts });
                   /* v59 D6 rule, same as the terminal: points are
                      credited only now, from the created
                      transaction's amount — never the typed field. */
@@ -12168,7 +12875,8 @@
               if (fresh.walletProvider === 'bKash' && probedMode === 'sandbox') return startSandboxPay(fresh, store, amount);
               return settleDemoPay();
             });
-          });
+          };
+          return runPayVerify(fresh, false);
         });
       }
     });
@@ -12954,6 +13662,7 @@
         $('topStatus').textContent = 'Account blocked';
         if ($('topCapture')) $('topCapture').disabled = true;
         if ($('coverageCard')) $('coverageCard').classList.add('hidden');
+        if ($('safetyCard')) $('safetyCard').classList.add('hidden'); // v118: a blocked profile's Safety hand is not managed either
         guidedReset();
         return;
       }
@@ -13031,6 +13740,7 @@
          Run Guided Capture starts the burst (v58 rule). */
       $('topCapture').disabled = true;
       $('topStatus').textContent = 'Camera is off.'; // v98: state only in the camera block (Chairman's order, 2026-11-29)
+      renderSafetySection(person); // v118: the Safety-hand section for this profile
     });
   }
   function startTopupCamera() {
@@ -13047,6 +13757,117 @@
       $('topStatus').textContent = '';
     }).catch(function (e) { $('topMsg').innerHTML = cameraErrorHTML(e); $('topStatus').textContent = 'Camera blocked.'; });
   }
+  /* ---------------- v118 Strengthen — Safety hand ----------------------
+     Enrol / replace / remove for the profile open on this
+     page. The capture is the enrolment burst machinery
+     (streamEnrolPalm) on this page's own camera, banking
+     into person.duressBank. The v49 same-person guard does
+     NOT apply: it proves a capture belongs to the MAIN bank,
+     and the Safety hand is the other hand by design — a
+     capture of the main hand itself is refused instead, as
+     at enrolment. Every change is stored (the vault seals
+     the duress bank exactly like the main bank) and re-emitted
+     through Sync.noteProfile, so the server copy follows. */
+  function renderSafetySection(person) {
+    var card = $('safetyCard');
+    if (!card || !person) return;
+    card.classList.remove('hidden');
+    var enrolled = hasDuressBank(person);
+    $('safetyState').innerHTML = '<b>Safety hand:</b> ' + (enrolled ? 'Enrolled' : 'Not enrolled');
+    $('safetyEnrolBtn').textContent = enrolled ? 'Replace Safety hand' : 'Enrol Safety hand';
+    $('safetyRemoveBtn').classList.toggle('hidden', !enrolled);
+    $('safetyTopMsg').innerHTML = '';
+  }
+  function runSafetyTopupCapture() {
+    if (topupBusy || palmScanBusy || !topupPersonId) return;
+    var personId = topupPersonId;
+    topupBusy = true; palmScanBusy = true;
+    moneyCommitBusy = true; // v71 discipline, as runTopupCapture
+    $('safetyEnrolBtn').disabled = true;
+    $('safetyTopMsg').innerHTML = '';
+    $('topStatus').textContent = '';
+    var control = { cancelled: false, onFrame: function (info) { var fr = topupSession.frame({ hasHand: info.hasHand, pose: info.pose }); topupInds.update(info, fr); } };
+    topupControl = control;
+    topupSession.enter();
+    topupInds.reset();
+    setSurfacePill('u', 'Scanning');
+    streamEnrolPalm($('topVideo'), $('topStatus'), null, null, control).then(function (res) {
+      topupBusy = false; palmScanBusy = false;
+      setSurfacePill('u', 'Ready');
+      $('safetyEnrolBtn').disabled = false;
+      if (res.stopped) { $('topStatus').textContent = 'Capture stopped.'; settleCaptureReload(); return; }
+      if (res.qualityRefusal) {
+        $('safetyTopMsg').innerHTML = '<div class="error">' + esc(res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was changed.</div>';
+        Snd.buzz(); settleCaptureReload(); return;
+      }
+      if (res.spoof && res.spoof.spoof) {
+        $('safetyTopMsg').innerHTML = '<div class="error">Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand. Nothing was changed. The Safety hand must be the real other hand, live in front of the camera.</div>';
+        Snd.buzz(); settleCaptureReload(); return;
+      }
+      if (res.detectorFailed) {
+        $('safetyTopMsg').innerHTML = '<div class="error">' + esc(DETECTOR_FAIL_MSG) + ' Nothing was changed.</div>';
+        Snd.buzz(); settleCaptureReload(); return;
+      }
+      if (!res.burst) {
+        $('safetyTopMsg').innerHTML = '<div class="error">No capture burst ran' + (res.hint ? ' (' + esc(res.hint) + ')' : '') + ' — nothing was changed. Show the other open palm to the camera and run it again.</div>';
+        Snd.buzz(); settleCaptureReload(); return;
+      }
+      if (!res.burst.liveness.pass) {
+        $('safetyTopMsg').innerHTML = '<div class="error">Liveness check failed: ' + esc(res.burst.liveness.reason) + ' Nothing was changed. Run it again with the real hand held live in front of the camera.</div>';
+        Snd.buzz(); settleCaptureReload(); return;
+      }
+      var sel = B.selectPalmprintBurstCodes(res.results);
+      if (!sel) {
+        $('safetyTopMsg').innerHTML = '<div class="error">No usable open palm with readable print detail was captured in the burst. Nothing was changed. Show the other palm in good light and try again.</div>';
+        settleCaptureReload(); return;
+      }
+      return DB.get('people', personId).then(function (person) {
+        if (!person) { $('safetyTopMsg').innerHTML = '<div class="error">That person is no longer in the registry — nothing was changed.</div>'; settleCaptureReload(); return; }
+        var capHand = B.palmConsensusHand(res.results.map(function (r) { return r.hand; }));
+        var mainHand = B.palmProfileHand(person.palmProfile);
+        if (capHand && mainHand && capHand === mainHand) {
+          $('safetyTopMsg').innerHTML = '<div class="error">That was the same hand as the main palm. The Safety hand must be the other hand — show the other palm and run it again.</div>';
+          Snd.buzz(); settleCaptureReload(); return;
+        }
+        var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
+        return PalmNet.embedRois(pickRois).then(function (embs) {
+          var good = (embs || []).filter(function (e) { return !!e; });
+          var bank = good.length ? B.palmnetBankFromEmbeddings(good) : null;
+          person.duressBank = { edccCodes: sel.codes.slice(), neuralEmbeddings: bank ? bank.embeddings.slice() : [] };
+          return DB.put('people', person).then(function () {
+            Sync.noteProfile(person); // v118: the profile re-emits with the duress lists
+            renderSafetySection(person);
+            $('safetyTopMsg').innerHTML = '<div class="success">Safety hand ' + (bank ? 'enrolled' : 'enrolled (EDCC only — neural embeddings were not produced this time)') + '. It is active straight away.</div>';
+            Snd.chime();
+            settleCaptureReload();
+          });
+        });
+      });
+    }).catch(function (e) {
+      topupBusy = false; palmScanBusy = false;
+      $('safetyEnrolBtn').disabled = false;
+      $('safetyTopMsg').innerHTML = '<div class="error">Safety hand capture failed: ' + esc(e && e.message ? e.message : e) + ' Nothing was changed.</div>';
+      settleCaptureReload();
+    });
+  }
+  function removeSafetyHand() {
+    if (topupBusy || palmScanBusy || !topupPersonId) return;
+    var personId = topupPersonId;
+    DB.get('people', personId).then(function (person) {
+      if (!person) return;
+      person.duressBank = null;
+      return DB.put('people', person).then(function () {
+        Sync.noteProfile(person); // v118: the re-emit carries no duress lists — the server copy clears too
+        renderSafetySection(person);
+        $('safetyTopMsg').innerHTML = '<div class="success">Safety hand removed.</div>';
+      });
+    }).catch(function () {
+      $('safetyTopMsg').innerHTML = '<div class="error">The Safety hand could not be removed. Please try again.</div>';
+    });
+  }
+  $('safetyEnrolBtn').addEventListener('click', runSafetyTopupCapture);
+  $('safetyRemoveBtn').addEventListener('click', removeSafetyHand);
+
   function runTopupCapture() {
     if (topupBusy || palmScanBusy || !topupPersonId) return;
     topupBusy = true; palmScanBusy = true;
@@ -14529,7 +15350,11 @@
     var pays = (Array.isArray(txs) ? txs : []).filter(function (t) {
       /* v71: bKash sandbox records are not merchant receipts —
          test money never enters the Balance chain. */
-      return t && typeof t.amount === 'number' && isFinite(t.amount) && t.rail !== 'bkash-sandbox';
+      /* v118: a payment cancelled while held, or refused at
+         landing, never settled — it is not a merchant receipt
+         either. Records written before v118 carry no payState
+         and count exactly as before. */
+      return t && typeof t.amount === 'number' && isFinite(t.amount) && t.rail !== 'bkash-sandbox' && t.payState !== 'cancelled' && t.payState !== 'refused';
     }).slice();
     pays.sort(function (a, b) {
       var d = (a.ts || 0) - (b.ts || 0);
@@ -14773,7 +15598,14 @@
            that Activity did not (Chairman's order, 2026-11-30
            05:28: fold it in, never drop information silently). */
         var detail = String(t.status || '') + (t.trxID ? ' · bKash Sandbox TrxID ' + t.trxID : '');
-        return { kind: 'pay', ts: t.ts, amount: t.amount, ref: t.id, title: 'Biom Pay — ' + t.store, detail: detail, balanceAfter: null, pending: /pending/i.test(String(t.status || '')), status: String(t.status || '') };
+        /* v118: the payment's state rides the entry — the Held
+           chip, the amount-hold release time and the Cancel
+           action read it. heldReason is carried for the
+           release-time decision ONLY and is never rendered:
+           a Safety-hand hold and an amount hold look identical
+           on every customer surface. */
+        return { kind: 'pay', ts: t.ts, amount: t.amount, ref: t.id, title: 'Biom Pay — ' + t.store, detail: detail, balanceAfter: null, pending: /pending/i.test(String(t.status || '')), status: String(t.status || ''),
+          payId: t.id, payState: typeof t.payState === 'string' ? t.payState : null, heldReason: typeof t.heldReason === 'string' ? t.heldReason : null, releaseAt: typeof t.releaseAt === 'number' ? t.releaseAt : null };
       });
       return entries.concat(pays).sort(function (a, b) { return b.ts - a.ts; });
     });
@@ -14808,7 +15640,16 @@
     var upArrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V7m0 0 5 5m-5-5-5 5"/></svg>';
     $('histList').innerHTML = filtered.map(function (e, i) {
       var incoming = e.kind === 'add' || e.kind === 'receive';
-      var pill = e.pending ? '<span class="badge warn">Pending</span>' : (/fail/i.test(e.status || '') ? '<span class="badge bad">Failed</span>' : '<span class="badge ok">Success</span>');
+      /* v118: a held payment wears the Held chip — the same
+         badge, the same style, whatever the hold's reason (the
+         reason is never read here). Cancelled and refused
+         payments say so plainly; every other entry keeps the
+         shipped pill logic untouched. */
+      var pill;
+      if (e.kind === 'pay' && e.payState === 'held') pill = '<span class="badge warn">Held</span>';
+      else if (e.kind === 'pay' && e.payState === 'cancelled') pill = '<span class="badge warn">Cancelled</span>';
+      else if (e.kind === 'pay' && e.payState === 'refused') pill = '<span class="badge bad">Refused</span>';
+      else pill = e.pending ? '<span class="badge warn">Pending</span>' : (/fail/i.test(e.status || '') ? '<span class="badge bad">Failed</span>' : '<span class="badge ok">Success</span>');
       return '<div class="actrow" data-hist-idx="' + histEntriesCache.indexOf(e) + '" tabindex="0" role="button" aria-label="Show record detail"><span class="acticon ' + (incoming ? 'in' : 'out') + '">' + (incoming ? downArrow : upArrow) + '</span><div class="ar-main"><div class="ar-title">' + esc(e.title) + '</div><div class="ar-meta">' + esc(fmtTime(e.ts)) + ' · Ref ' + esc(e.ref) + '</div></div><div class="ar-right"><div class="amt ' + (incoming ? 'in' : 'out') + ' num">' + (incoming ? '+ ' : '− ') + fmtBDT(e.amount) + '</div>' + pill + '</div></div>';
     }).join('');
     $('histEmpty').classList.toggle('hidden', histEntriesCache.length !== 0);
@@ -14823,11 +15664,44 @@
     if (!e) return;
     var box = $('histInspector');
     if (!box) return;
+    /* v118: the held lines — an amount hold names its release
+       time (it settles automatically then); any other hold
+       says only that it is held. The hold's REASON is never
+       written here. A held payment of the signed-in wallet
+       carries its Cancel action; the server's answer updates
+       the entry (the engine's payment reconciliation), and
+       this panel reports the outcome plainly. */
     box.innerHTML = '<h3>' + esc(e.title) + '</h3>' +
       '<div class="kv"><b>Amount:</b> ' + fmtBDT(e.amount) + '<br><b>When:</b> ' + esc(fmtTime(e.ts)) + '<br><b>Reference:</b> ' + esc(e.ref) +
       (e.detail ? '<br><b>Detail:</b> ' + esc(e.detail) : '') +
       (e.balanceAfter != null ? '<br><b>Balance after:</b> ' + fmtBDT(e.balanceAfter) : '') +
-      (e.status ? '<br><b>Status:</b> ' + esc(e.status) : '') + '</div>';
+      (e.status ? '<br><b>Status:</b> ' + esc(e.status) : '') +
+      (e.kind === 'pay' && e.payState === 'held' && e.heldReason === 'amount' && e.releaseAt ? '<br><b>Held until:</b> ' + esc(fmtTime(e.releaseAt)) + ' — it settles automatically after that time, or you can cancel it now.' : '') +
+      (e.kind === 'pay' && e.payState === 'held' && e.heldReason !== 'amount' ? '<br>This payment is held and will not settle unless it is released. You can cancel it below.' : '') +
+      (e.kind === 'pay' && e.payState === 'cancelled' ? '<br>This payment was cancelled while held. It did not settle.' : '') +
+      (e.kind === 'pay' && e.payState === 'refused' ? '<br>This payment was refused. It did not settle.' : '') + '</div>' +
+      (e.kind === 'pay' && e.payState === 'held' ? '<div style="margin-top:10px"><button class="btn danger" id="histCancelPay">Cancel this payment</button></div><div id="histCancelMsg" style="margin-top:10px"></div>' : '');
+    var cancelBtn = box.querySelector('#histCancelPay');
+    if (cancelBtn) cancelBtn.addEventListener('click', function () {
+      cancelBtn.disabled = true;
+      Sync.cancelPayment(e.payId).then(function (res) {
+        if (res && res.body && res.body.ok === true) {
+          /* The engine's reconciliation has already updated
+             the stored entry; re-render so the list, the chip
+             and the balance story all agree, then say so. */
+          return renderActivity().then(function () {
+            box.innerHTML = '<div class="success">Payment cancelled — it will not settle.</div>';
+          });
+        }
+        cancelBtn.disabled = false;
+        var msg = $('histCancelMsg');
+        if (msg) msg.innerHTML = '<div class="error">This payment could not be cancelled. It may already have settled or been cancelled.</div>';
+      }).catch(function () {
+        cancelBtn.disabled = false;
+        var msg = $('histCancelMsg');
+        if (msg) msg.innerHTML = '<div class="error">This payment could not be cancelled. It may already have settled or been cancelled.</div>';
+      });
+    });
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
   document.querySelectorAll('[data-hfilter]').forEach(function (chip) {
@@ -15336,6 +16210,299 @@
     applyRoleChrome();
     go('role');
     toast('Logged out.');
+  });
+
+  /* ---------------- v118 cross-device recovery (pre-entry) -------------
+     "Recover an account on this device" — one quiet button
+     under the entry screen's actions; the flow lives on the
+     wallet page's pre-entry face (no nav bar, like every
+     pre-entry surface). Two routes:
+       (a) Sheet + palm claim: the recovery sheet re-keys this
+           device's vault (the existing Vault import), the app
+           downloads every stored bank (Sync.fetchBanks),
+           keeps the rows IN MEMORY ONLY, unseals the ones this
+           vault opens, and identifies the presented palm
+           against them (the existing 1:N stream). On a match
+           it notes the identify scan, waits for it to LAND
+           (Sync.noteScanTracked — the claim's evidence is the
+           landed record's id), and claims the profile for
+           this device (Sync.claimProfile). Only then is the
+           matched person stored locally — bank, duress bank,
+           name, hand, phone, wallet + pays mirrors — and the
+           versions map already holds the claim's version.
+       (b) Owner approval: the TSGB number + a fresh enrol
+           capture; the local person carries reenrolNext, so
+           its first emit goes out with reenrol:true for the
+           server's grant check. A refusal (no active grant)
+           reads exactly: "The owner has not approved this
+           recovery yet."
+     Candidate banks are never persisted; only a matched,
+     claimed (or owner-approved) person is stored. */
+  var recoverState = { busy: false, control: null };
+  function showRecovery() {
+    $('walletLocked').classList.add('hidden');
+    $('walletRecover').classList.remove('hidden');
+    $('recoverStep1').classList.remove('hidden');
+    $('recoverStep2').classList.add('hidden');
+    $('recoverDone').classList.add('hidden');
+    $('recoverOwnerBox').classList.remove('hidden');
+    $('recoverMsg1').innerHTML = '';
+    $('recoverMsg').innerHTML = '';
+    $('recoverOwnerMsg').innerHTML = '';
+    $('walletRecover').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function hideRecovery() {
+    Cam.stop();
+    $('walletRecover').classList.add('hidden');
+    $('walletLocked').classList.remove('hidden');
+    renderWallet();
+  }
+  function startRecoverCamera() {
+    return Cam.start($('recoverVideo'), camFacing.walletOpen, null).then(function () {
+      Pipeline.enterScanView();
+      $('recoverScanBtn').disabled = false;
+      $('recoverOwnerScanBtn').disabled = false;
+      $('recoverStatus').textContent = '';
+    }).catch(function (e) { $('recoverMsg').innerHTML = cameraErrorHTML(e); $('recoverStatus').textContent = 'Camera blocked.'; });
+  }
+  /* One downloaded row → a local person, or null when this
+     device's vault cannot open its bank (skipped silently —
+     the sheet simply does not fit that account). Runs wholly
+     in memory; the caller stores the result ONLY for the
+     claimed match. */
+  function recoveryPersonFromRow(row) {
+    if (!row || typeof row !== 'object' || typeof row.biomId !== 'string' || !row.biomId) return Promise.resolve(null);
+    var codes = Array.isArray(row.edccCodes) ? row.edccCodes.slice() : [];
+    var embs = Array.isArray(row.neuralEmbeddings) ? row.neuralEmbeddings.slice() : [];
+    if (!codes.length && !embs.length) return Promise.resolve(null);
+    var prof = { v: 4, format: B.PALMPRINT_FORMAT, codes: codes, hand: (row.hand === 'left' || row.hand === 'right') ? row.hand : null };
+    if (embs.length) prof.neural = { v: 1, dim: B.PALMNET_EMBED_DIM, model: typeof row.neuralModel === 'string' && row.neuralModel ? row.neuralModel : B.PALMNET_MODEL_ID, embeddings: embs };
+    if (typeof row.encoderVersion === 'string' && row.encoderVersion) prof.encoderVersion = row.encoderVersion;
+    var holder = { id: row.biomId, palmProfile: prof };
+    return B.bankDecryptPerson(holder, vaultDerive).then(function (res) {
+      if (!res || res.failed > 0 || !res.person || !res.person.palmProfile) return null;
+      var opened = res.person.palmProfile;
+      if (!B.palmprintProfileSane(opened)) return null;
+      var person = {
+        id: row.biomId,
+        name: typeof row.name === 'string' ? row.name : '',
+        phone: typeof row.phone === 'string' ? row.phone : '',
+        type: '', store: '',
+        walletProvider: '', walletNumber: '',
+        limits: { perTx: null, daily: null },
+        loyaltyPoints: 0,
+        wallet: B.walletNew(),
+        palmProfile: opened,
+        enrolledAt: typeof row.updatedTs === 'number' ? row.updatedTs : Date.now(),
+        payRecords: []
+      };
+      if (row.walletLink && typeof row.walletLink === 'object') { person.walletLink = row.walletLink; person.walletProvider = typeof row.walletLink.provider === 'string' ? row.walletLink.provider : ''; }
+      if (row.wallet && typeof row.wallet === 'object' && typeof row.wallet.balance === 'number') {
+        person.wallet = { balance: row.wallet.balance, statement: Array.isArray(row.wallet.statement) ? row.wallet.statement : [], linkedAccounts: [] };
+      }
+      if (Array.isArray(row.pays)) person.payRecords = row.pays;
+      if (row.limits && typeof row.limits === 'object') person.limits = { perTx: typeof row.limits.perTx === 'number' ? row.limits.perTx : null, daily: typeof row.limits.daily === 'number' ? row.limits.daily : null };
+      var dHolder = { id: row.biomId, duressBank: { edccCodes: Array.isArray(row.duressEdccCodes) ? row.duressEdccCodes.slice() : [], neuralEmbeddings: Array.isArray(row.duressNeuralEmbeddings) ? row.duressNeuralEmbeddings.slice() : [] } };
+      if (!duressRefsOf(dHolder)) { person.duressBank = null; return person; }
+      return unsealDuressBank(dHolder).then(function (openedD) {
+        person.duressBank = (openedD && openedD.duressBank && !duressAnySealed(openedD)) ? openedD.duressBank : null;
+        return person;
+      });
+    }).catch(function () { return null; });
+  }
+  function runRecoveryIdentify() {
+    if (recoverState.busy) return;
+    recoverState.busy = true;
+    $('recoverScanBtn').disabled = true;
+    $('recoverMsg').innerHTML = '<div class="notice">Fetching the account list…</div>';
+    Sync.fetchBanks().then(function (body) {
+      var rows = body && Array.isArray(body.profiles) ? body.profiles : null;
+      if (!rows) {
+        $('recoverMsg').innerHTML = '<div class="error">The account list could not be fetched. Check the connection and try again.</div>';
+        recoverState.busy = false; $('recoverScanBtn').disabled = false;
+        return;
+      }
+      /* Tombstones are skeletons — skipped like any row this
+         vault cannot open. The rows themselves are never
+         written anywhere; they die with this closure. */
+      var live = rows.filter(function (r) { return r && typeof r === 'object' && r.deleted !== true; });
+      return Promise.all(live.map(recoveryPersonFromRow)).then(function (people) {
+        var openable = people.filter(function (p) { return !!p; });
+        if (!openable.length) {
+          $('recoverMsg').innerHTML = '<div class="error">No account on this device matches that palm.</div>';
+          recoverState.busy = false; $('recoverScanBtn').disabled = false;
+          return;
+        }
+        $('recoverMsg').innerHTML = '';
+        var control = { cancelled: false, onFrame: function () {} };
+        recoverState.control = control;
+        return streamIdentifyPalm($('recoverVideo'), $('recoverStatus'), openable, null, control).then(function (out) {
+          recoverState.busy = false; $('recoverScanBtn').disabled = false;
+          if (!out || out.fail || !out.person) {
+            $('recoverMsg').innerHTML = '<div class="error">No account on this device matches that palm.</div>';
+            return;
+          }
+          return completeRecoveryClaim(out, out.person);
+        });
+      });
+    }).catch(function () {
+      recoverState.busy = false; $('recoverScanBtn').disabled = false;
+      $('recoverMsg').innerHTML = '<div class="error">Recovery could not be completed. Check the connection and try again.</div>';
+    });
+  }
+  function completeRecoveryClaim(out, person) {
+    var hand = out.diag ? (out.diag.probeHand || null) : null;
+    $('recoverMsg').innerHTML = '<div class="notice">That palm matches an account. Claiming it for this device…</div>';
+    return Sync.noteScanTracked({ kind: 'identify', profileName: person.name, biomId: person.id, hand: hand, edccScore: out.diag && typeof out.diag.edcc === 'number' ? out.diag.edcc : null, palmnetScore: out.diag && typeof out.diag.neural === 'number' ? out.diag.neural : null, result: 'Verified' }).then(function (scanId) {
+      if (!scanId) {
+        $('recoverMsg').innerHTML = '<div class="error">The match could not be confirmed with the server. Check the connection and scan again.</div>';
+        return;
+      }
+      return Sync.claimProfile(person.id, scanId, hand).then(function (r) {
+        if (!r || !r.body || r.body.ok !== true) {
+          $('recoverMsg').innerHTML = '<div class="error">' + (r && r.body && r.body.blocked === true ? 'This account is blocked and cannot be recovered here.' : 'The claim was not accepted, so nothing was stored on this device.') + '</div>';
+          return;
+        }
+        /* Only NOW is anything stored: the matched person
+           alone, sealed by the DB funnel on the way in (bank
+           and duress bank alike). The claim response already
+           seeded the versions map inside the engine. */
+        return DB.put('people', person).then(function () {
+          walletSessionId = person.id;
+          Cam.stop();
+          $('recoverStep1').classList.add('hidden');
+          $('recoverStep2').classList.add('hidden');
+          $('recoverOwnerBox').classList.add('hidden');
+          $('recoverDoneLine').textContent = 'Account recovered on this device.';
+          $('recoverDone').classList.remove('hidden');
+          Snd.chime();
+        });
+      });
+    });
+  }
+  /* Owner-approval route: the number must name a LIVE profile
+     on the server summary; the capture is a normal enrol burst
+     whose bank becomes the fresh bank for that same number;
+     the local person carries reenrolNext so its FIRST emit
+     carries reenrol:true (the engine consumes the flag into
+     that emit; the stored person is then cleared of it). */
+  function runRecoveryOwnerScan() {
+    if (recoverState.busy) return;
+    var biomId = ($('recoverBiomId').value || '').trim().toUpperCase();
+    if (!/^TSGB\d+$/.test(biomId)) { $('recoverOwnerMsg').innerHTML = '<div class="error">Enter the Biom ID exactly as issued, for example TSGB12.</div>'; return; }
+    recoverState.busy = true;
+    $('recoverOwnerScanBtn').disabled = true;
+    $('recoverOwnerMsg').innerHTML = '<div class="notice">Checking that number…</div>';
+    Sync.serverProfile(biomId).then(function (sp) {
+      if (!sp || !sp.exists) {
+        $('recoverOwnerMsg').innerHTML = '<div class="error">No live account with that number was found.</div>';
+        recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+        return;
+      }
+      $('recoverOwnerMsg').innerHTML = '';
+      var control = { cancelled: false, onFrame: function () {} };
+      recoverState.control = control;
+      return streamEnrolPalm($('recoverVideo'), $('recoverStatus'), null, null, control).then(function (res) {
+        if (res.stopped) { recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false; return; }
+        var failLine = null;
+        if (res.qualityRefusal) failLine = esc(res.blurRefusal ? QUALITY_BLUR_MSG : QUALITY_FAIL_MSG) + ' Nothing was stored.';
+        else if (res.spoof && res.spoof.spoof) failLine = 'Spoof / Screen Replay Detected — the scan showed a screen or a recording, not a live hand. Nothing was stored.';
+        else if (res.detectorFailed) failLine = esc(DETECTOR_FAIL_MSG) + ' Nothing was stored.';
+        else if (!res.burst) failLine = 'No sharp open palm was captured. Nothing was stored. Show one open palm to the camera, in good light, and try again.';
+        else if (!res.burst.liveness.pass) failLine = 'Liveness check failed: ' + esc(res.burst.liveness.reason) + ' Nothing was stored.';
+        var sel = (!failLine && res.results) ? B.selectPalmprintBurstCodes(res.results) : null;
+        if (!failLine && !sel) failLine = 'No usable open palm with readable print detail was captured. Nothing was stored.';
+        if (failLine) {
+          $('recoverOwnerMsg').innerHTML = '<div class="error">' + failLine + '</div>';
+          Snd.buzz();
+          recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+          return;
+        }
+        var capHand = B.palmConsensusHand(res.results.map(function (r) { return r.hand; }));
+        var pickRois = (sel.picks || []).map(function (i) { return res.results[i] && res.results[i].roi; }).filter(function (r) { return !!r; });
+        return PalmNet.embedRois(pickRois).then(function (embs) {
+          var good = (embs || []).filter(function (e) { return !!e; });
+          var bank = good.length ? B.palmnetBankFromEmbeddings(good) : null;
+          var prof = { v: 4, format: B.PALMPRINT_FORMAT, codes: sel.codes, hand: capHand, encoderVersion: ENCODER_VERSION };
+          if (bank) prof.neural = bank;
+          /* The name rides from the banks download when it can
+             be read (best effort — the number and the bank are
+             what the recovery turns on). */
+          return Sync.fetchBanks().then(function (body) {
+            var knownName = '';
+            if (body && Array.isArray(body.profiles)) {
+              var row = body.profiles.find(function (r) { return r && r.biomId === biomId; });
+              if (row && typeof row.name === 'string') knownName = row.name;
+            }
+            var person = {
+              id: biomId, name: knownName, phone: '', type: '', store: '',
+              walletProvider: '', walletNumber: '',
+              limits: { perTx: null, daily: null }, loyaltyPoints: 0,
+              wallet: B.walletNew(), palmProfile: prof, enrolledAt: Date.now(),
+              reenrolNext: true
+            };
+            return DB.put('people', person).then(function () {
+              Sync.noteProfile(person);
+              person.reenrolNext = false; // consumed by the first emit — later emits are ordinary writes
+              return DB.put('people', person).then(function () {
+                return pollRecoveryEmit(biomId, 0);
+              });
+            });
+          });
+        });
+      });
+    }).catch(function () {
+      recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+      $('recoverOwnerMsg').innerHTML = '<div class="error">Recovery could not be completed. Check the connection and try again.</div>';
+    });
+  }
+  function pollRecoveryEmit(biomId, tries) {
+    var st = Sync.state();
+    if (st.bankOwnedElsewhere) {
+      recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+      $('recoverOwnerMsg').innerHTML = '<div class="error">The owner has not approved this recovery yet.</div>';
+      return Promise.resolve();
+    }
+    if ((st.queuedKinds || []).indexOf('profile') === -1) {
+      recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+      walletSessionId = biomId;
+      Cam.stop();
+      $('recoverStep1').classList.add('hidden');
+      $('recoverStep2').classList.add('hidden');
+      $('recoverOwnerBox').classList.add('hidden');
+      $('recoverDoneLine').textContent = 'Registration done — Biom ID: ' + biomId + '. This device now holds the account.';
+      $('recoverDone').classList.remove('hidden');
+      Snd.chime();
+      return Promise.resolve();
+    }
+    if (tries >= 20) {
+      recoverState.busy = false; $('recoverOwnerScanBtn').disabled = false;
+      $('recoverOwnerMsg').innerHTML = '<div class="notice">Recovery is still being confirmed with the server. If the owner has approved it, it completes on the next sync.</div>';
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve) { setTimeout(resolve, 500); }).then(function () { return pollRecoveryEmit(biomId, tries + 1); });
+  }
+  if ($('wRecoverOpen')) $('wRecoverOpen').addEventListener('click', showRecovery);
+  if ($('recoverBackBtn')) $('recoverBackBtn').addEventListener('click', hideRecovery);
+  if ($('recoverBack2Btn')) $('recoverBack2Btn').addEventListener('click', hideRecovery);
+  if ($('recoverCamStart')) $('recoverCamStart').addEventListener('click', startRecoverCamera);
+  if ($('recoverOwnerCamStart')) $('recoverOwnerCamStart').addEventListener('click', startRecoverCamera);
+  if ($('recoverScanBtn')) $('recoverScanBtn').addEventListener('click', runRecoveryIdentify);
+  if ($('recoverOwnerScanBtn')) $('recoverOwnerScanBtn').addEventListener('click', runRecoveryOwnerScan);
+  if ($('recoverImportBtn')) $('recoverImportBtn').addEventListener('click', function () {
+    var code = $('recoverSheetCode') ? $('recoverSheetCode').value : '';
+    var pass = $('recoverSheetPass') ? $('recoverSheetPass').value : '';
+    Vault.importSheet(code, pass).then(function (res) {
+      if (!res || !res.ok) { $('recoverMsg1').innerHTML = '<div class="error">' + esc(res && res.msg ? res.msg : 'That sheet could not be imported.') + '</div>'; return; }
+      $('recoverMsg1').innerHTML = '';
+      $('recoverStep1').classList.add('hidden');
+      $('recoverStep2').classList.remove('hidden');
+      toast('Sheet imported — now scan your palm.');
+    });
+  });
+  if ($('recoverEnterBtn')) $('recoverEnterBtn').addEventListener('click', function () {
+    $('walletRecover').classList.add('hidden');
+    renderWallet();
   });
 
   /* The owner unlock: a manual-gated palm scan (v58 rules) on

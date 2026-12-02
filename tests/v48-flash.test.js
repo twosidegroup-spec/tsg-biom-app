@@ -190,7 +190,13 @@ function wiringChecks() {
        list loads concurrently; the stream's tail awaits it) —
        the swap-callback argument this pin guards is still the
        literal null in the same position. */
-    appSrc.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), person, [], null, fieldRec") !== -1);
+    /* v118 PIN CHANGE (named openly): the terminal verify runs
+       through runTermAttempt(target, isDuress) — genuine bank
+       first, Safety-hand bank on a judged non-verify — so the
+       call passes the attempt's target; the swap-callback
+       argument this pin guards is still the literal null in
+       the same position. */
+    appSrc.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), target, [], null, fieldRec") !== -1);
   const wf = appSrc.slice(appSrc.indexOf('function wireFlashToggles'), appSrc.indexOf('/* ---------------- Palm CLIP capture'));
   check('WIRING the flash tap handler never restarts a camera or a scan',
     wf.length > 100 && wf.indexOf('Cam.start(') === -1 && wf.indexOf('camRestarters') === -1 && wf.indexOf('Cam.stop(') === -1);

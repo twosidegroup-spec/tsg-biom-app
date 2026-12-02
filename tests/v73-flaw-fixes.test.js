@@ -76,9 +76,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ================= RELEASE coherence ============================ */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   html.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
@@ -329,9 +329,10 @@ check('PROVIDER MICRO-FIX the return path extracts the provider refusal BEFORE t
      the shipped vaultEncryptRow and evaluate them with a
      not-ready vault, then drive the REAL sync engine. ---- */
   const vaultSeg = sliceBetween(appSrc, 'Vault.encryptProfileCore = function (core) {', '/* The v61 conversion sweep');
-  check('S1-F1 the shipped encryptProfileCore resolves null when the vault is not ready (v105 named pin change: a not-ready seal first makes ONE bounded Vault re-init attempt via ensureReady — the v105 profile-lag fix — and still resolves null, never the plaintext core, when the vault cannot come up; the BEHAVIOUR checks below pin the null)',
+  check('S1-F1 the shipped encryptProfileCore resolves null when the vault is not ready (v105 named pin change: a not-ready seal first makes ONE bounded Vault re-init attempt via ensureReady — the v105 profile-lag fix — and still resolves null, never the plaintext core, when the vault cannot come up; the BEHAVIOUR checks below pin the null) (v118 named pin change: the seal now runs through sealProfileCore, which passes the core through the frozen B.bankEncryptProfileCore FIRST and only then seals the duress lists on the SEALED core — the pre-v118 literal absence of "return Promise.resolve(core)" in the slice no longer holds because sealCoreDuressLists resolves the sealed core unchanged when a core carries no duress lists; the invariant this pin exists for — the plaintext core never resolves out of the seal — is unchanged and is pinned by the bankEncryptProfileCore-first conjunct here and the BEHAVIOUR checks below)',
     vaultSeg.indexOf('if (!ok || !Vault.ready) return null;') !== -1 &&
-    vaultSeg.indexOf('return Promise.resolve(core)') === -1);
+    vaultSeg.indexOf('return B.bankEncryptProfileCore(core, vaultDerive, Vault.kid)') !== -1 &&
+    vaultSeg.slice(0, vaultSeg.indexOf('function sealProfileCore')).indexOf('return Promise.resolve(core)') === -1);
   const rowSeg = sliceBetween(appSrc, 'function vaultEncryptRow(person) {', 'function vaultDecryptRows(rows) {');
   const VaultStub = { ready: false, kid: 'kid-test' };
   const mkVaultFns = new Function('Vault', 'B', 'vaultDerive',

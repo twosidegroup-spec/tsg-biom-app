@@ -57,12 +57,12 @@ const buildTxt = fs.readFileSync(path.join(__dirname, '..', 'build.txt'), 'utf8'
 const engineSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'));
 const engineWwwSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'biometrics.js'));
 
-check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp)',
   appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1 &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116' &&
-  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
-  buildTxt === 'v116');
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118' &&
+  swSrc.indexOf("const BUILD = 'v118';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v118';") !== -1 &&
+  buildTxt === 'v118');
 
 /* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
    root reference moves from the pre-v114 frozen build
@@ -243,8 +243,8 @@ check('WIRE enrol: a spoof conviction on unjudgeable frames becomes a quality re
   (enrolSrc.match(/qTrack\.note\(r\);/g) || []).length === 2 &&
   enrolSrc.indexOf('if (sp && sp.spoof && qTrack.fires())') !== -1 &&
   enrolSrc.indexOf('base.qualityRefusal = true;') !== -1);
-check('WIRE enrol family: all three callers render and record the refusal as Poor Light, before the spoof branch',
-  (appSrc.match(/if \(res\.qualityRefusal\) \{/g) || []).length === 3 &&
+check('WIRE enrol family: all three callers render and record the refusal as Poor Light, before the spoof branch (v118 named pin change: two further enrol-family callers — the enrolment Safety-hand capture and the Strengthen Safety-hand capture — render the same refusal with the same messages, in the same position before the spoof branch; the recording callers remain the original three, so the count of quality-refusal branches is now five)',
+  (appSrc.match(/if \(res\.qualityRefusal\) \{/g) || []).length === 5 &&
   appSrc.indexOf("kind: 'enrol', profileName: '', biomId: '', result: 'Denied — Poor Light'") !== -1 &&
   appSrc.indexOf("kind: 'topup', profileName: '', biomId: '', result: 'Denied — Poor Light'") !== -1 &&
   appSrc.indexOf("kind: 're-register', profileName: '', biomId: '', result: 'Denied — Poor Light'") !== -1);

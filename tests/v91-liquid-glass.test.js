@@ -76,9 +76,9 @@ check('GLASS blur never reaches a scan surface: the camera wrap is solid and car
 check('GLASS text-contrast guard: cards are frosted glass carrying ink text, and the quick-action glyphs sit in circular glass discs',
   cssSrc.indexOf('.card{background:var(--glass);') !== -1 &&
   cssSrc.indexOf('.qa-tile svg{width:58px;height:58px;padding:10px;box-sizing:border-box;border-radius:50%;') !== -1);
-check('VERSION app, shell, chain and stamps agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell, chain and stamps agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&

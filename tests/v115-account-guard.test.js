@@ -44,9 +44,9 @@ function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 40); }
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const bioSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'), 'utf8');
 
-check('STAMPS at v116 for the combined push (v95 data / v116 shell) (v116 named pin change: the v115 round staged at v114; the push carries the v116 release stamp)',
+check('STAMPS at v118 for the combined push (v95 data / v118 shell) (v118 named pin change: the security round carries the release stamp) (v116 named pin change: the v115 round staged at v114; the push carries the v116 release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118');
 check('ENGINE the frozen engine file carries no v115 enrol-guard code (the guard lives in app.js)',
   bioSrc.indexOf('serverProfile') === -1 && bioSrc.indexOf('enrolIdGuard') === -1);
 

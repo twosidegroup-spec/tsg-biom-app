@@ -95,8 +95,8 @@ check('MODEL a context without SubtleCrypto fails soft with the reason stated, o
    after arrival on every load (see CACHING-RESULTS §6). The
    assertions below are unchanged in substance: the pathname
    branches and the shell cache name are still present. */
-check('SW the shell is v116 and models/ + vendor/ ride the v116 asset-cache rule ((v95 named pin change: merchant terminal lightest))',
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+check('SW the shell is v118 and models/ + vendor/ ride the v118 asset-cache rule (v118 named pin change: the release stamp) ((v95 named pin change: merchant terminal lightest))',
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/models/')") !== -1 &&
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1);
 

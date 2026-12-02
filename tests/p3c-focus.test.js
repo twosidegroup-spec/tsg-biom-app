@@ -61,8 +61,8 @@ check('ENGINE FROZEN biometrics.js byte-identical to the v114 combined engine',
 /* RELEASE-STAMP UPDATE (v114 integration, 2026-12-01): P3c staged
    at v113 and pinned the stamp there; the v114 release stamp
    supersedes that staging pin. */
-check('STAMPS at v116 (P3c staged at v113; the v116 release stamp supersedes) (v116 named pin change)',
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
+check('STAMPS at v118 (P3c staged at v113; the v116 release stamp supersedes) (v118 named pin change) (v116 named pin change)',
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118');
 
 /* ---------- the v111+P3c module, extracted and driven ---------- */
 const blockStart = appSrc.indexOf('/* ================= v111: low-light capture conditioning');

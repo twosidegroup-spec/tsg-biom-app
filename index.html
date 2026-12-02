@@ -120,6 +120,53 @@
       <div id="walletProfilesSkeleton" class="profilecards" role="status"><div class="skelcard"></div><div class="skelcard"></div><p class="skeltext">Loading your wallets…</p></div>
       <div id="walletProfiles" class="profilecards"></div>
       <p class="sub" style="margin-top:16px">New here? <button class="btn small" data-go="enroll">Register your palm</button></p>
+      <p class="sub" style="margin-top:6px"><button class="btn small" id="wRecoverOpen">Recover an account on this device</button></p>
+    </div>
+
+    <!-- v118: cross-device recovery (pre-entry — no nav bar, like every pre-entry surface). -->
+    <div id="walletRecover" class="card hidden">
+      <h2>Recover an account on this device</h2>
+      <p class="sub">If your account was set up on another device, you can bring it onto this one. You need your recovery sheet and your own palm.</p>
+      <div id="recoverStep1">
+        <h3>Step 1 — Your recovery sheet</h3>
+        <label for="recoverSheetCode">Paste your recovery sheet</label>
+        <textarea id="recoverSheetCode" rows="4" autocomplete="off" placeholder="Paste the sheet text here"></textarea>
+        <label for="recoverSheetPass">Sheet passphrase (only if you set one)</label>
+        <input id="recoverSheetPass" type="password" autocomplete="off">
+        <div class="row" style="margin-top:10px">
+          <div><button class="btn primary" id="recoverImportBtn">Import sheet</button></div>
+          <div><button class="btn" id="recoverBackBtn">Back</button></div>
+        </div>
+        <div id="recoverMsg1" style="margin-top:10px"></div>
+      </div>
+      <div id="recoverStep2" class="hidden">
+        <h3>Step 2 — Scan your palm</h3>
+        <p class="sub">Your palm is matched against the accounts this sheet can open. Candidate accounts are kept in memory only — nothing is stored on this device unless your palm matches and the claim is accepted.</p>
+        <div class="camwrap"><video id="recoverVideo" autoplay playsinline muted></video>
+          <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+          <div class="camstatus" id="recoverStatus">Camera not started.</div></div>
+        <div class="row" style="margin-top:12px">
+          <div><button class="btn" id="recoverCamStart">Start Camera</button></div>
+          <div><button class="btn primary" id="recoverScanBtn" disabled>Scan my palm</button></div>
+          <div><button class="btn" id="recoverBack2Btn">Back</button></div>
+        </div>
+        <div id="recoverMsg" style="margin-top:10px"></div>
+      </div>
+      <div id="recoverDone" class="hidden">
+        <div class="success" id="recoverDoneLine">Account recovered on this device.</div>
+        <div style="margin-top:12px"><button class="btn primary" id="recoverEnterBtn">Open my wallet</button></div>
+      </div>
+      <div id="recoverOwnerBox" style="margin-top:22px">
+        <h3>Recover with owner approval</h3>
+        <p class="sub">If the owner has approved your recovery, enter your Biom ID and scan your palm. Your palm becomes a fresh bank for the same number.</p>
+        <label for="recoverBiomId">Biom ID</label>
+        <input id="recoverBiomId" placeholder="e.g. TSGB12" autocomplete="off" autocapitalize="characters">
+        <div class="row" style="margin-top:10px">
+          <div><button class="btn" id="recoverOwnerCamStart">Start Camera</button></div>
+          <div><button class="btn primary" id="recoverOwnerScanBtn" disabled>Scan my palm</button></div>
+        </div>
+        <div id="recoverOwnerMsg" style="margin-top:10px"></div>
+      </div>
     </div>
 
     <div id="walletHome" class="hidden">
@@ -780,6 +827,22 @@
       <div id="palmMsg" style="margin-top:12px"></div>
     </div>
 
+    <!-- v118: the optional Safety-hand step — offered once, after the main palm banks and before the Biom ID is issued. Skippable; can also be set up later from Strengthen. -->
+    <div id="enroll-safety" class="card hidden">
+      <h2>Safety hand (optional)</h2>
+      <p class="sub">You can also enrol your <b>other hand</b> as a Safety hand. If you are ever forced to pay under threat, paying with the Safety hand looks exactly like a normal payment — but the payment is quietly held instead of settling, and you can cancel it afterwards from Activity. Nobody at the till can tell the difference.</p>
+      <p class="sub">The Safety hand is stored as a palm code, sealed the same way as your main palm — never a photo. You can skip this step and set it up later from the Strengthen page.</p>
+      <div class="camwrap"><video id="safetyVideo" autoplay playsinline muted></video>
+        <div class="corners" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+        <div class="camstatus" id="safetyStatus">Camera not started.</div></div>
+      <div class="row" style="margin-top:12px">
+        <div><button class="btn" id="safetyStart">Start Camera</button></div>
+        <div><button class="btn primary" id="safetyScan" disabled>Scan my other hand</button></div>
+        <div><button class="btn" id="safetySkip">Skip this step</button></div>
+      </div>
+      <div id="safetyMsg" style="margin-top:12px"></div>
+    </div>
+
     <div id="enroll-done" class="card hidden">
       <h2>Registration done</h2>
       <div style="margin:10px 0 14px"><button class="btn primary" id="enrollDoneWallet">Enter your dashboard</button></div>
@@ -966,6 +1029,17 @@
         </div>
       </div>
       <button class="btn" id="topBack" style="margin-top:12px">Back to Registry</button>
+    </div>
+    <!-- v118: Safety hand management for the profile open above — enrol, replace or remove. The capture runs on this page's camera (Start Camera above). -->
+    <div class="card hidden" id="safetyCard" style="margin-top:14px">
+      <h2>Safety hand</h2>
+      <p class="sub">Your other hand, enrolled as a Safety hand. A payment authorised with it looks exactly like a normal payment — but the payment is quietly held instead of settling, and you can cancel it afterwards from Activity. It is stored as a palm code, sealed the same way as your main palm.</p>
+      <div id="safetyState" class="kv"></div>
+      <div class="row" style="margin-top:12px">
+        <div><button class="btn primary" id="safetyEnrolBtn">Enrol Safety hand</button></div>
+        <div><button class="btn" id="safetyRemoveBtn">Remove Safety hand</button></div>
+      </div>
+      <div id="safetyTopMsg" style="margin-top:12px"></div>
     </div>
   </section>
 

@@ -49,13 +49,13 @@ const buildTxt = fs.readFileSync(path.join(root, 'build.txt'), 'utf8').trim();
 const engineSrc = fs.readFileSync(path.join(root, 'biometrics.js'));
 
 /* ---------- stamps ---------- */
-check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp)',
   appSrc.indexOf("var APP_DATA_VERSION = 'v95';") !== -1 || appSrc.indexOf("APP_DATA_VERSION = 'v95'") !== -1);
-check('STAMP this release is v116 in sw.js, app.js and build.txt (the three move together) (v116 named pin change)',
-  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
-  appSrc.indexOf("var BUILD_STAMP = 'v116';") !== -1 &&
-  buildTxt === 'v116');
+check('STAMP this release is v118 in sw.js, app.js and build.txt (the three move together) (v118 named pin change) (v116 named pin change)',
+  swSrc.indexOf("const BUILD = 'v118';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v118';") !== -1 &&
+  appSrc.indexOf("var BUILD_STAMP = 'v118';") !== -1 &&
+  buildTxt === 'v118');
 
 /* ---------- engine frozen ---------- */
 /* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the

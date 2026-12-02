@@ -51,12 +51,12 @@ const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')
 const buildTxt = fs.readFileSync(path.join(__dirname, '..', 'build.txt'), 'utf8').trim();
 
 /* ---- VERSION ---- */
-check('VERSION app, shell and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp)',
+check('VERSION app, shell and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116' &&
-  swSrc.indexOf("const BUILD = 'v116';") !== -1 &&
-  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
-  buildTxt === 'v116' &&
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118' &&
+  swSrc.indexOf("const BUILD = 'v118';") !== -1 &&
+  swSrc.indexOf("const CACHE = 'tsg-biom-shell-v118';") !== -1 &&
+  buildTxt === 'v118' &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 
 /* ---- ORDER 1: the three-step sequence ---- */

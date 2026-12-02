@@ -51,9 +51,9 @@ function sliceBetween(src, a, b) {
 }
 
 /* ---------- version coherence + identity migration -------------- */
-check('VERSION app, shell, user-visible line and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v68 detector-delivery content below is unchanged)',
+check('VERSION app, shell, user-visible line and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest); the v68 detector-delivery content below is unchanged)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   html.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95');
 check('MIGRATION the v68 step is a pure adoption: a v67 store opens byte-identical',
@@ -196,7 +196,7 @@ check('CSP connect-src admits blob: (the runtime fetches its files from the asse
    unverified bytes) is unchanged. See CACHING-RESULTS §6. */
 check('SW the parts ride the vendor asset-cache rule (pathname /vendor/ — assembled bytes are always verified bytes)',
   swSrc.indexOf("url.pathname.indexOf('/vendor/')") !== -1 &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1);
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1);
 
 /* ---------- frozen systems ----------------------------------------- */
 check('FREEZE the shipped bars are untouched (EDCC 0.32 / PalmNet 0.5895)',

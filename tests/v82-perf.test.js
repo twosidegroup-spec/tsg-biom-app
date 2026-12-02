@@ -67,9 +67,9 @@ function check(name, cond, detail) {
 }
 
 /* ---------------- version coherence ---------------- */
-check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v116 shell (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
+check('VERSION app, shell, meta stamp, user-visible line and chain agree at v95 data / v118 shell (v118 named pin change: the shell carries the release stamp) (v116 named pin change: the shell carries the release stamp) (v114 named pin change: the shell carries the release stamp) (v111 named pin change: the shell carries the release stamp) (v113 named pin change: the shell carries the release stamp) (v110 named pin change: the shell carries the release stamp) (v109 named pin change: the shell carries the release stamp) (v95 named pin change: merchant terminal lightest)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  swSrc.indexOf("CACHE = 'tsg-biom-shell-v116'") !== -1 &&
+  swSrc.indexOf("CACHE = 'tsg-biom-shell-v118'") !== -1 &&
   htmlSrc.indexOf('<meta name="biom-build" content="v95">') !== -1 &&
   htmlSrc.indexOf('TSG Biom · App v95 · TwoSide Group') !== -1 &&
   B.BIOM_DATA_VERSIONS[B.BIOM_DATA_VERSIONS.length - 1] === 'v95' &&
@@ -139,17 +139,17 @@ check('OPT-3 a people-load rejection propagates out of the impostor functions (f
      catches left on those chains guard the match/embed work */
   verify.indexOf('return { max: 0, topId: null, topScore: 0 };') === -1 ||
   (verify.match(/peopleForImpostors/g) || []).length >= 5);
-check('OPT-3 the terminal starts the list load at scan start and passes it as peopleReady with an empty in-stream list',
+check('OPT-3 the terminal starts the list load at scan start and passes it as peopleReady with an empty in-stream list (v118 named pin change: the call runs through runTermAttempt with the attempt target in the person position — genuine bank first, Safety-hand bank on a judged non-verify; the concurrent list load and the peopleReady tail are unchanged)',
   appSrc.indexOf('var termPeopleReady = DB.all(\'people\');') !== -1 &&
   appSrc.indexOf('termPeopleReady.catch(function () {});') !== -1 &&
-  appSrc.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), person, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady })") !== -1);
+  appSrc.indexOf("streamVerifyPalm($('termVideo'), $('termStatus'), target, [], null, fieldRec, control, { strictMoney: true, peopleReady: termPeopleReady })") !== -1);
 check('OPT-3 Add Money starts the list load at scan start and passes it as peopleReady with an empty in-stream list',
   appSrc.indexOf('var peopleReady = DB.all(\'people\');') !== -1 &&
   appSrc.indexOf('peopleReady.catch(function () {});') !== -1 &&
   appSrc.indexOf("streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, [], null, function () {}, walletControl, { strictMoney: true, peopleReady: peopleReady })") !== -1 &&
   appSrc.indexOf("return DB.get('people', me.id).then(function (got) {") !== -1);
-check('OPT-3 DELIBERATE NON-CHANGE: wallet Biom Pay still pre-loads the list and passes it directly (the v82 rollout covers terminal + Add Money only; v90: the Send authorisation site is removed with the Send flow)',
-  appSrc.indexOf("streamVerifyPalm($('wScanVideo'), $('wScanStatus'), fresh, people, null, function () {}, walletControl, { strictMoney: true })") !== -1 &&
+check('OPT-3 DELIBERATE NON-CHANGE: wallet Biom Pay still pre-loads the list and passes it directly (the v82 rollout covers terminal + Add Money only; v90: the Send authorisation site is removed with the Send flow) (v118 named pin change: the call runs through runPayVerify with the attempt target in the person position — genuine bank first, Safety-hand bank on a judged non-verify; the pre-loaded list is still passed directly, never as peopleReady — the non-change this pin guards is intact)',
+  appSrc.indexOf("streamVerifyPalm($('wScanVideo'), $('wScanStatus'), target, people, null, function () {}, walletControl, { strictMoney: true })") !== -1 &&
   appSrc.indexOf('freshSender') === -1);
 
 /* -------- OPT-3 behaviour: DB.get round-trips the vault -------- */

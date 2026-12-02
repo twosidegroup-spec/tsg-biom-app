@@ -25,8 +25,8 @@ const B = require(path.join(__dirname, '..', 'biometrics.js'));
 /* RELEASE-STAMP UPDATE (v114 integration, 2026-12-01): G1 staged
    at v113 and pinned the stamps there; the v114 release stamp
    (BUILD_STAMP 'v114') supersedes that staging pin. */
-check('VERSION stamps at v116 (G1 staged at v113; the v116 release stamp supersedes) (v116 named pin change)',
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
+check('VERSION stamps at v118 (G1 staged at v113; the v116 release stamp supersedes) (v118 named pin change) (v116 named pin change)',
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118');
 /* COMBINED-ENGINE ADOPTION UPDATE (v114 round, 2026-12-01): the
    frozen reference moves from the pre-v114 engine (666256b7...)
    to the v114 combined engine — the L1 hull-scoped glare delta +

@@ -41,9 +41,9 @@ function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 40); }
 
 const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
 const bioSrc = fs.readFileSync(path.join(__dirname, '..', 'biometrics.js'), 'utf8');
-check('STAMPS at v116 for the combined push (v95 data / v116 shell) (v116 named pin change: the v116 round staged at v114; the push carries the v116 release stamp)',
+check('STAMPS at v118 for the combined push (v95 data / v118 shell) (v118 named pin change: the security round carries the release stamp) (v116 named pin change: the v116 round staged at v114; the push carries the v116 release stamp)',
   (appSrc.match(/APP_DATA_VERSION = '(v\d+)'/) || [])[1] === 'v95' &&
-  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v116');
+  (appSrc.match(/BUILD_STAMP = '(v\d+)'/) || [])[1] === 'v118');
 check('ENGINE the frozen engine file carries no v116 sync code (it lives in app.js)',
   bioSrc.indexOf('assignProfile') === -1 && bioSrc.indexOf('resetEpoch') === -1);
 
@@ -75,7 +75,7 @@ function makeEngine(over) {
   const rig = { seq: 0, epochResets: [], assigned: [], hasData: over.hasData !== false };
   let n = 0;
   const deps = {
-    B: B, modelId: 'palmnet-r3-ep12', appVersion: 'v116',
+    B: B, modelId: 'palmnet-r3-ep12', appVersion: 'v118',
     getPrefs: function () { return prefs; },
     loadOutbox: function () { return Promise.resolve(store.outbox); },
     saveOutbox: function (items) { store.outbox = items; return Promise.resolve(); },

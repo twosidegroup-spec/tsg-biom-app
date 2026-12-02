@@ -65,13 +65,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const swBuild = (swSrc.match(/const BUILD = '(v[0-9]+)';/) || [])[1] || null;
   /* RELEASE-STAMP UPDATE (v114 integration, 2026-12-01): written
      when the copy still carried v113; the stamp has been applied. */
-  check('BUILD the copy carries the v116 stamp (v116 named pin change: the combined push re-stamps the v114 integration stamp)',
-    swBuild === 'v116', String(swBuild));
+  check('BUILD the copy carries the v118 stamp (v118 named pin change: the security round re-stamps) (v116 named pin change: the combined push re-stamps the v114 integration stamp)',
+    swBuild === 'v118', String(swBuild));
   check('ASSET the asset cache is a dedicated namespace tied to BUILD (a bump re-names it)',
     swSrc.indexOf("const ASSET_CACHE = 'tsg-biom-assets-" + swBuild + "';") !== -1 &&
     swSrc.indexOf("const CACHE = 'tsg-biom-shell-" + swBuild + "';") !== -1);
   check('ASSET the asset namespace is NOT under the shell prefix (the app.js probe deletes shell-prefixed caches only; the g2 gate budgets the shell alone)',
-    'tsg-biom-assets-v116'.indexOf('tsg-biom-shell-') !== 0);
+    'tsg-biom-assets-v118'.indexOf('tsg-biom-shell-') !== 0);
   check('ASSET activate keeps exactly the current shell + asset caches and deletes every other (BUILD-orphaned asset caches are cleaned)',
     swSrc.indexOf('k !== CACHE && k !== ASSET_CACHE') !== -1 &&
     swSrc.indexOf('caches.delete(k)') !== -1);
@@ -103,7 +103,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   /* ---------------- source pins: the shell strategy is the v113 one, unchanged ---------------- */
   check('SHELL the shell cache name, timeout and timed network-first fetch are unchanged',
-    swSrc.indexOf("const CACHE = 'tsg-biom-shell-v116';") !== -1 &&
+    swSrc.indexOf("const CACHE = 'tsg-biom-shell-v118';") !== -1 &&
     swSrc.indexOf('const SHELL_NET_TIMEOUT_MS = 3500;') !== -1 &&
     swSrc.indexOf('function timedShellFetch(request)') !== -1 &&
     swSrc.indexOf('function shellFallback(request, isNav)') !== -1 &&
@@ -201,8 +201,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('BEHAVIOUR (a) a vendor part is fetched from the network on first load and served',
       !!r1 && r1.bodyText === 'BYTES:' + partUrl && w.fetchCalls.filter(u => u === partUrl).length === 1);
     check('BEHAVIOUR (a) the part lands in the ASSET cache and NOT in the shell cache',
-      w.stores.has('tsg-biom-assets-v116') && w.stores.get('tsg-biom-assets-v116').has(partUrl) &&
-      !(w.stores.get('tsg-biom-shell-v116') || new Map()).has(partUrl));
+      w.stores.has('tsg-biom-assets-v118') && w.stores.get('tsg-biom-assets-v118').has(partUrl) &&
+      !(w.stores.get('tsg-biom-shell-v118') || new Map()).has(partUrl));
     w.network = function () { return Promise.reject(new Error('network down')); };
     const r2 = await w.get(partUrl)._p;
     check('BEHAVIOUR (a) a repeat load of the part is answered from the asset cache with the network DOWN (0 bytes re-fetched)',
@@ -215,14 +215,14 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('BEHAVIOUR (a) a models/ part is likewise populated once, then cache-first',
       !!m1 && !!m2 && m2.bodyText === 'BYTES:' + modelUrl &&
       w.fetchCalls.filter(u => u === modelUrl).length === 1 &&
-      w.stores.get('tsg-biom-assets-v116').has(modelUrl));
+      w.stores.get('tsg-biom-assets-v118').has(modelUrl));
     const missUrl = 'https://app.test/models/palmnet/weights.b64.part99';
     w.network = function () { return Promise.resolve(new FakeResponse('nope', 'text/plain', false)); };
     const n1 = await w.get(missUrl)._p;
     const n2 = await w.get(missUrl)._p;
     check('BEHAVIOUR (a) a non-OK asset response is passed through and never cached (the next load retries the network)',
       !!n1 && n1.ok === false && w.fetchCalls.filter(u => u === missUrl).length === 2 &&
-      !w.stores.get('tsg-biom-assets-v116').has(missUrl));
+      !w.stores.get('tsg-biom-assets-v118').has(missUrl));
   }
 
   /* (b) the shell keeps its v113 strategy; probes/APIs untouched */
@@ -231,7 +231,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     w.network = function (url) { return Promise.resolve(new FakeResponse('INSTALL:' + url, ctFor(url))); };
     const inst = w.fire('install', null); await inst._w;
     w.network = function (url) { return Promise.resolve(new FakeResponse('FRESH:' + url, ctFor(url))); };
-    const appJs = await w.get('https://app.test/app.js?b=v116')._p;
+    const appJs = await w.get('https://app.test/app.js?b=v118')._p;
     check('BEHAVIOUR (b) an own-build stamped shell asset is still cache-first from the SHELL cache (v75 rule intact)',
       !!appJs && appJs.bodyText.indexOf('INSTALL:') === 0, appJs && appJs.bodyText);
     await sleep(20); // let the v75 background refresh land; it must not change the answer already given
@@ -252,13 +252,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   /* (c) BUILD-namespacing + activate cleanup, behaviourally */
   {
     const w = makeWorld();
-    for (const name of ['tsg-biom-shell-v116', 'tsg-biom-assets-v116', 'tsg-biom-shell-v100', 'tsg-biom-assets-v100', 'some-other-cache']) {
+    for (const name of ['tsg-biom-shell-v118', 'tsg-biom-assets-v118', 'tsg-biom-shell-v100', 'tsg-biom-assets-v100', 'some-other-cache']) {
       await w.stores.set(name, new Map());
     }
     const act = w.fire('activate', null); await act._w;
     const keys = [...w.stores.keys()].sort();
     check('BEHAVIOUR (c) activate deletes the orphaned v100 shell AND asset caches (and any other), keeping exactly this build\'s two',
-      JSON.stringify(keys) === JSON.stringify(['tsg-biom-assets-v116', 'tsg-biom-shell-v116']),
+      JSON.stringify(keys) === JSON.stringify(['tsg-biom-assets-v118', 'tsg-biom-shell-v118']),
       JSON.stringify(keys));
   }
 
