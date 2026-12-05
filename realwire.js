@@ -91,6 +91,26 @@
    machinery's REAL device state: a device whose machinery already
    holds a wallet gets the entry flow (with its encoder re-scan
    route), never a registration drive against a wallet-state engine.
+
+   v128 (2026-12-05, the Chairman's live-laptop verdict on v127:
+   the encoder re-scan sits at "Step 1 of 3 — Straight" forever) —
+   GUIDED-CAPTURE DRIVING. The machinery's top-up surface (encoder
+   re-scan, Strengthen) runs a GUIDED three-view choreography: the
+   first tap on its capture button only ARMS the current step
+   (guidedStart — the button becomes "Capture — <view>"), and each
+   step's capture needs its own tap (guidedCaptureStep). The
+   v122–v127 bridge clicked the button exactly once, so no capture
+   ever ran: the session idled to the bridge timeout with no
+   verdict and no scan record. From v128 a guided driver walks the
+   machinery through its own steps — arm, then per step wait for
+   its Capture control to be enabled and tap it, advance as the
+   machinery counts steps, and settle on the machinery's own
+   completion or on its own per-step refusal (a refusal IS the
+   settlement; it surfaces verbatim, never a timeout). While a
+   guided session runs, the preview's status line carries the
+   machinery's CURRENT step instruction (guidedStepLabel /
+   guidedViewName / guidedInstr), never the frozen explainer text
+   the top-up page opened with.
    ===================================================================== */
 (function () {
   'use strict';
@@ -878,11 +898,66 @@
      never touched. If no record exists for a completion (a
      capture-stage failure the machinery stores nothing for, a
      timeout, a blocked camera), NO line is shown: a duration is
-     never invented or estimated. The flush can carry a record out
-     of the outbox quickly, so the watch polls tightly from session
-     start and keeps a short grace window after settle; a record
-     that still slips past degrades to no line, never a wrong one.
+     never invented or estimated.
+     v128 hardening: the machinery's Sync flush is immediate
+     (scheduleFlush -> flush(), no debounce), so a record's
+     residence in the persisted outbox can be shorter than any
+     polling cadence — proven in the v128 rig, where one run's
+     record rendered (7.14 s) and the next run's record (6,990 ms,
+     seen on the wire) was flushed between polls and never
+     rendered. The tracker therefore ALSO observes the records on
+     the wire: a passthrough fetch hook on the machinery frame
+     (same-origin; every request passes through byte-identical,
+     only /api/scans POST bodies are read) collects each scan
+     record the machinery posts, and the tracker merges both
+     sources. Either way the duration comes from the machinery's
+     own record — the bridge observes, it never invents.
      ===================================================================== */
+  var wireScanRecords = [];
+  var wireHookFrame = null;
+  function collectWireScans(body) {
+    try {
+      var data = JSON.parse(body);
+      var found = [];
+      (function walk(o, depth) {
+        if (!o || typeof o !== 'object' || depth > 4) return;
+        if (typeof o.durationMs === 'number' && isFinite(o.durationMs) && o.durationMs >= 0 &&
+            (typeof o.kind === 'string' || typeof o.id === 'string')) {
+          found.push({ id: o.id || null, ts: typeof o.ts === 'number' ? o.ts : null, kind: o.kind || '', durationMs: o.durationMs });
+        }
+        Object.keys(o).forEach(function (k) { walk(o[k], depth + 1); });
+      })(data, 0);
+      found.forEach(function (r) { r.seenAt = Date.now(); wireScanRecords.push(r); });
+      if (wireScanRecords.length > 40) wireScanRecords.splice(0, wireScanRecords.length - 40);
+    } catch (e) {}
+  }
+  function hookWireScans() {
+    /* MW is the machinery frame's window (set at bridge boot).
+       The whole hook is defence-wrapped: an observer must never
+       throw into the session machinery it observes. (First cut
+       called a nonexistent frame() helper and the throw aborted
+       scan-session setup — caught by the v128 hardening rig's
+       pageerror capture; fixed here.) */
+    try {
+      var w = MW;
+      if (!w || wireHookFrame === w) return;
+      wireHookFrame = w;
+      if (!w.fetch || w.__v128WireHooked) return;
+      var origFetch = w.fetch;
+      w.__v128WireHooked = true;
+      w.fetch = function (input, init) {
+        try {
+          var url = typeof input === 'string' ? input : (input && input.url) || '';
+          var method = (init && init.method) || (input && input.method) || 'GET';
+          if (String(method).toUpperCase() === 'POST' && /\/api\/scans(\?|$)/.test(url)) {
+            var body = init && init.body;
+            if (typeof body === 'string') collectWireScans(body);
+          }
+        } catch (e) {}
+        return origFetch.apply(this, arguments);
+      };
+    } catch (e) {}
+  }
   function outboxScanRecords() {
     return idbAll('meta').then(function (rows) {
       var items = [];
@@ -898,6 +973,7 @@
   var activeDetect = null;
   function pollDetect(tr) {
     if (tr.stopped) return;
+    hookWireScans();
     outboxScanRecords().then(function (recs) {
       if (tr.stopped) return;
       if (!tr.knownIds) {
@@ -908,6 +984,12 @@
         var isNew = (r.id && !tr.knownIds[r.id]) || (typeof r.ts === 'number' && r.ts >= tr.since);
         if (isNew && (!tr.newest || (r.ts || 0) >= (tr.newest.ts || 0))) tr.newest = r;
       });
+      wireScanRecords.forEach(function (r) {
+        if (r.seenAt < tr.since) return;
+        if (r.id && tr.knownIds && tr.knownIds[r.id] && typeof r.ts === 'number' && r.ts < tr.since) return;
+        var key = r.ts || r.seenAt;
+        if (!tr.newest || key >= (tr.newest.ts || tr.newest.seenAt || 0)) tr.newest = r;
+      });
       if (tr.settled && tr.newest && !tr.rendered) renderDetectFor(tr);
       if (tr.settled && Date.now() > tr.settleDeadline) stopDetectWatch(tr);
     });
@@ -915,9 +997,10 @@
   function startDetectWatch(since) {
     stopDetectWatch();
     clearDetectLines();
+    hookWireScans();
     var tr = { since: since, knownIds: null, newest: null, settled: false, rendered: false, stopped: false, settleDeadline: 0, timer: null };
     activeDetect = tr;
-    tr.timer = setInterval(function () { pollDetect(tr); }, 150);
+    tr.timer = setInterval(function () { pollDetect(tr); }, 60);
     pollDetect(tr);
     return tr;
   }
@@ -964,6 +1047,193 @@
       var line = document.getElementById(id);
       if (line) { line.textContent = ''; line.style.display = 'none'; }
     });
+  }
+
+  /* =====================================================================
+     v128 — GUIDED-CAPTURE DRIVER (top-up surface: encoder re-scan,
+     Strengthen). The machinery's capture button on page-topup is a
+     two-stage control in 'angles' mode: tap 1 runs guidedStart
+     (arms the current step; the button becomes "Capture — <view>"
+     and the guided bar shows the step), and each later tap runs
+     guidedCaptureStep (one burst for that view; the machinery's own
+     poll then marks the view and advances, or leaves the step
+     standing with its refusal in topMsg). The driver performs
+     exactly those taps, in that order, waiting each time for the
+     machinery's own readiness signal (its Capture control enabled).
+     It never fabricates an outcome: completion is the machinery's
+     guided reset after its final counted step; a step refusal is
+     the machinery's verdict sitting on an unchanged step after its
+     own poll has had its beat — and that refusal settles the bridge
+     session with the machinery's words.
+     hooks: { onComplete(msgText), onRefusal(text) }.
+     opts.hold: arm the guided session but do not fire any step
+     capture until releaseGuidedDrive() — used when the driver is
+     started by a route change (entry's encoder stage) before the
+     user's own Scan tap lands.
+     ===================================================================== */
+  function guidedBarActive() {
+    var bar = mEl('guidedBar');
+    return !!(bar && !bar.classList.contains('hidden'));
+  }
+  function guidedStepKey() {
+    var l = mEl('guidedStepLabel'), n = mEl('guidedViewName'), c = mEl('topCapture');
+    return ((l && l.textContent.trim()) || '') + '|' +
+           ((n && n.textContent.trim()) || '') + '|' +
+           ((c && c.textContent.trim()) || '');
+  }
+  /* The status line for a running guided session: the machinery's
+     CURRENT step instruction, composed from its own guided bar.
+     While a step's capture is streaming, the machinery speaks in
+     real time on topStatus — that live guidance wins (return ''
+     and let the ordinary mirror carry it). Before the arm and
+     after settlement there is no guided line. */
+  function guidedLineText() {
+    if (!scan || scan.settled || !scan._guided) return '';
+    var drv = scan._guided;
+    if (drv.state === 'complete' || drv.state === 'refused' || drv.state === 'direct') return '';
+    if (!mPageActive('page-topup') || !guidedBarActive()) return '';
+    var step = (mEl('guidedStepLabel') || {}).textContent || '';
+    var name = (mEl('guidedViewName') || {}).textContent || '';
+    var instr = (mEl('guidedInstr') || {}).textContent || '';
+    step = step.trim(); name = name.trim(); instr = instr.trim();
+    if (!step || !name) return '';
+    if (drv.state === 'capturing') {
+      var st = mEl('topStatus');
+      var stt = st ? st.textContent.trim() : '';
+      if (stt && stt !== 'Camera is off.') return '';
+    }
+    return step + ' — ' + name + (instr ? ' — ' + instr : '');
+  }
+  function startGuidedDrive(hooks, opts) {
+    if (!scan) return null;
+    if (scan._guided) {
+      scan._guided.hooks = hooks;
+      if (opts && opts.hold) scan._guided.hold = true;
+      return scan._guided;
+    }
+    var drv = {
+      hooks: hooks, state: 'arming', hold: !!(opts && opts.hold),
+      armClicks: 0, captures: 0, stepKey: '', stateAt: Date.now(),
+      capStartedAt: 0, verdictHtml: '', verdictAt: 0, stopped: false, timer: null
+    };
+    scan._guided = drv;
+    drv.timer = setInterval(function () { guidedTick(drv); }, 300);
+    guidedTick(drv);
+    return drv;
+  }
+  function releaseGuidedDrive() {
+    if (scan && scan._guided) scan._guided.hold = false;
+  }
+  function stopGuidedDrive() {
+    if (scan && scan._guided) {
+      scan._guided.stopped = true;
+      if (scan._guided.timer) clearInterval(scan._guided.timer);
+      scan._guided = null;
+    }
+  }
+  function guidedTick(drv) {
+    var s = scan;
+    if (!s || s.settled || s._guided !== drv || drv.stopped) { clearInterval(drv.timer); return; }
+    if (s.mirrorStatus) { try { s.mirrorStatus(); } catch (e) {} }
+    if (!mPageActive('page-topup')) return;
+    var cap = mEl('topCapture');
+    if (!cap) return;
+    var capText = (cap.textContent || '').trim();
+    var active = guidedBarActive();
+    var msg = mEl('topMsg');
+    var msgHtml = msg ? msg.innerHTML : '';
+    var msgText = msg ? msg.textContent.trim() : '';
+
+    if (drv.state === 'complete' || drv.state === 'refused' || drv.state === 'direct') { clearInterval(drv.timer); return; }
+
+    /* Completion: at least one step capture ran, and the machinery
+       has reset its guided session (bar hidden, button restored to
+       "Run Guided Capture"). The final verdict sits in topMsg. */
+    if (drv.captures > 0 && !active && capText === 'Run Guided Capture') {
+      drv.state = 'complete';
+      clearInterval(drv.timer);
+      if (drv.hooks.onComplete) drv.hooks.onComplete(msgText);
+      return;
+    }
+
+    if (drv.state === 'arming') {
+      if (active) { drv.state = 'armed'; drv.stepKey = guidedStepKey(); return; }
+      if (!cap.disabled && capText === 'Run Guided Capture') {
+        drv.armClicks++;
+        cap.click(); // guidedStart: arms the step, captures nothing
+        drv.state = 'armingWait';
+        drv.stateAt = Date.now();
+      }
+      return;
+    }
+    if (drv.state === 'armingWait') {
+      if (active) { drv.state = 'armed'; drv.stepKey = guidedStepKey(); return; }
+      /* The arm tap started a capture instead (button disabled by a
+         running burst, no guided bar): this surface is in its
+         direct single-burst mode (e.g. neural) — the flow's own
+         watch owns settlement; the driver stands down. */
+      if (cap.disabled) { drv.state = 'direct'; clearInterval(drv.timer); return; }
+      if (Date.now() - drv.stateAt > 2500) {
+        if (drv.armClicks >= 3) { drv.state = 'direct'; clearInterval(drv.timer); return; }
+        drv.state = 'arming';
+      }
+      return;
+    }
+    if (drv.state === 'armed') {
+      if (!active) { drv.state = 'arming'; return; }
+      var key = guidedStepKey();
+      if (key) drv.stepKey = key;
+      if (!drv.hold && !cap.disabled && /^Capture/.test(capText)) {
+        drv.captures++;
+        drv.capStartedAt = Date.now();
+        drv.verdictHtml = ''; drv.verdictAt = 0;
+        cap.click(); // guidedCaptureStep: the machinery runs this step's burst
+        drv.state = 'capturing';
+      }
+      return;
+    }
+    if (drv.state === 'capturing') {
+      /* Step counted and advanced: a new step is armed. */
+      if (active && guidedStepKey() !== drv.stepKey && /^Capture/.test(capText)) {
+        drv.state = 'armed';
+        return;
+      }
+      if (!active && capText === 'Run Guided Capture') return; // completion lands at the top of the next tick
+      var st = mEl('topStatus');
+      var stText = st ? st.textContent.trim() : '';
+      if (stText === 'Capture stopped.') {
+        drv.state = 'refused';
+        clearInterval(drv.timer);
+        if (drv.hooks.onRefusal) drv.hooks.onRefusal('Capture stopped.');
+        return;
+      }
+      if (msgHtml) {
+        if (drv.verdictHtml !== msgHtml) { drv.verdictHtml = msgHtml; drv.verdictAt = Date.now(); }
+        else if (Date.now() - drv.verdictAt > 1400 && active && guidedStepKey() === drv.stepKey) {
+          /* The machinery's own guided poll marks a counted step
+             within ~400 ms of its verdict appearing (success class,
+             or the "No new templates were added" notice) and
+             advances or resets. A verdict still sitting on the SAME
+             step after the grace window was not counted — it is
+             this step's refusal, and it settles the session. */
+          var counted = msg.querySelector('.success') || msgHtml.indexOf('No new templates were added') !== -1;
+          if (!counted) {
+            drv.state = 'refused';
+            clearInterval(drv.timer);
+            if (drv.hooks.onRefusal) drv.hooks.onRefusal(msgText);
+            return;
+          }
+          /* Counted but not yet advanced: the machinery's poll is
+             still landing it; the per-step cap below is the backstop. */
+        }
+      }
+      if (Date.now() - drv.capStartedAt > 175000) {
+        drv.state = 'refused';
+        clearInterval(drv.timer);
+        if (drv.hooks.onRefusal) drv.hooks.onRefusal(msgText || stText || 'The scanner took too long — try again.');
+      }
+      return;
+    }
   }
 
   /* =====================================================================
@@ -1018,6 +1288,11 @@
     // top-up view — different video, different status elements).
     var mirror = function () {
       if (!scan) return;
+      // v128: while a guided session is walking, the machinery's
+      // current step instruction is the status line — never the
+      // frozen explainer text the top-up page opened with
+      var gl = guidedLineText();
+      if (gl) { previewSteady(gl); return; }
       var txt = '';
       (scan.machStatusIds || []).forEach(function (id) {
         var el = mEl(id);
@@ -1119,6 +1394,7 @@
   }
   function endScanSession() {
     if (!scan) return;
+    stopGuidedDrive();
     if (scan.timer) clearInterval(scan.timer);
     if (scan.statusObs) { try { scan.statusObs.disconnect(); } catch (e) {} }
     scan = null;
@@ -1320,6 +1596,15 @@
     setScanCopy('Welcome back', 'Scan your palm to enter your wallet.', 'Palm Scan to Enter', 'Place your palm inside the frame.');
     bridgeGoTo(2);
     var stage = 'scan'; // 'scan' | 'encoder'
+    var scanTapped = false; // the user's Scan tap has landed for this session
+    /* v128: the encoder stage is a guided capture — the driver
+       walks its steps; its completion flags the re-entry below,
+       its per-step refusal settles the session with the
+       machinery's own words (never the old timeout). */
+    var guidedHooks = {
+      onComplete: function () { if (scan) scan._encoderDone = true; },
+      onRefusal: function (text) { settleScanFail(text); }
+    };
     startScanSession({
       kind: 'entry',
       machVideoId: 'wScanVideo',
@@ -1347,7 +1632,8 @@
         if (mVisible(mEl('walletScanCard'))) mClick('wScanStart');
       },
       runScan: function () {
-        if (stage === 'encoder') { mClick('topCapture'); return; }
+        scanTapped = true;
+        if (stage === 'encoder') { startGuidedDrive(guidedHooks); releaseGuidedDrive(); return; }
         var waitTries = 0;
         var waitCam = setInterval(function () {
           waitTries++;
@@ -1368,12 +1654,21 @@
           // user is told this is a re-scan, not a fresh scan
           setScanCopy('Palm re-scan needed', 'Your palm needs one quick re-scan — please scan your palm once to update it.', 'Palm Re-scan', 'Place your palm inside the frame.');
           if (scan) { scan.machVideoId = 'topVideo'; scan.machStatusIds = ['topMsg', 'topStatus']; bindFeed('consumer', 'topVideo'); scan.startCamera(); }
+          // v128: arm the guided walk now (held until the user's
+          // Scan tap if it has not landed yet) — the machinery's
+          // step instruction becomes the preview's status line
+          startGuidedDrive(guidedHooks, { hold: !scanTapped });
           return null;
         }
         if (stage === 'encoder') {
           var tm = mEl('topMsg');
           var txt = tm ? tm.textContent.trim() : '';
-          if (/re-scan complete|templates replaced|banked/i.test(txt) && !/refused|failed/i.test(txt)) {
+          var drv = scan ? scan._guided : null;
+          var guidedWalking = !!(drv && drv.state !== 'direct');
+          var rescanDone = !!(scan && scan._encoderDone) ||
+            (!guidedWalking && /re-scan complete|templates replaced|banked|palm updated/i.test(txt) && !/refused|failed/i.test(txt));
+          if (rescanDone) {
+            stopGuidedDrive();
             // re-enter: the wallet entry scan now runs on the new bank
             stage = 'scan';
             if (scan) { scan.machVideoId = 'wScanVideo'; bindFeed('consumer', 'wScanVideo'); }
@@ -1621,9 +1916,10 @@
 
   /* =====================================================================
      SLICE 6 — STRENGTHEN (G6 guided session; real template writes)
-     Each preview Scan tap runs ONE guided capture in the machinery;
-     the session completes when the machinery's own coverage count
-     reads 3 of 3.
+     Each preview Scan tap walks the machinery's WHOLE guided
+     session (v128 driver: arm + one capture per step); the session
+     completes when the machinery's guided walk completes with its
+     coverage count at 3 of 3.
      ===================================================================== */
   function startStrengthen() {
     flow = { kind: 'strengthen', retry: function () { startStrengthen(); } };
@@ -1648,19 +1944,20 @@
       },
       startCamera: function () { mClick('topStart'); },
       runScan: function () {
-        var waitTries = 0;
-        var waitCam = setInterval(function () {
-          waitTries++;
-          var cap = mEl('topCapture');
-          if ((cap && !cap.disabled) || waitTries > 40) {
-            clearInterval(waitCam);
-            mClick('topCapture');
-          }
-        }, 300);
+        // v128: the guided driver walks the machinery's steps —
+        // the old single click only armed step 1 (guidedStart) and
+        // no capture ever ran, so the session idled to timeout
+        startGuidedDrive({
+          onComplete: function () {
+            var cov = mEl('covCount');
+            settleScanSuccess({ coverage: cov ? cov.textContent.trim() : '' });
+          },
+          onRefusal: function (text) { settleScanFail(text); }
+        });
       },
       watch: function () {
         var cov = mEl('covCount');
-        if (cov && /3 of 3/.test(cov.textContent || '')) {
+        if (cov && /3 of 3/.test(cov.textContent || '') && scan && scan._guided && scan._guided.state === 'complete') {
           return { done: true, ok: true, data: { coverage: cov.textContent.trim() } };
         }
         var tm = mEl('topMsg');
@@ -2845,6 +3142,14 @@
         torchApplied: group ? machTorchApplied(group) : false,
         videos: vids,
         machPage: MD ? (MD.querySelector('.page.active') || {}).id || null : null
+      };
+    },
+    v128: function () {
+      var drv = scan ? scan._guided : null;
+      return {
+        guided: drv ? { state: drv.state, captures: drv.captures, hold: drv.hold, stepKey: drv.stepKey } : null,
+        guidedLine: guidedLineText(),
+        encoderDone: !!(scan && scan._encoderDone)
       };
     }
   };
