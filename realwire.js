@@ -65,6 +65,32 @@
    Safety-hand offer is SKIPPED at registration (no preview surface —
    G5 blocker); the bridge never invents form data — it copies only
    the user's own typed values between the two UIs.
+
+   v127 (2026-12-05, the Chairman's field verdict on v126: "scanning
+   is fake, flashlight not working, camera says not started") —
+   STREAM OWNERSHIP INVERTED. The v122–v126 bridge acquired the
+   camera in the TOP frame and answered the machinery's getUserMedia
+   with clones; the machinery's own camera session therefore never
+   truly ran on a real device (its status could sit at "Camera not
+   started." while the preview showed the top stream), and the torch
+   lived on a track the machinery never owned, so the preview's
+   flashlight button was a CSS glow over nothing. From v127 the
+   machinery acquires and owns its OWN camera through its own
+   unmodified getUserMedia, its own constraint ladder, its own
+   Front/Back toggles and its own per-view flash — the old app's
+   field-proven path, running as itself inside engine.html. The
+   bridge only (a) primes the origin's camera permission on the
+   user's real tap when it is not yet granted (acquire + release in
+   the top frame, so the machinery's own request then succeeds),
+   (b) presents the machinery's own video in the preview frames
+   (captureStream of the machinery's video element — the user sees
+   exactly what the engine sees; feed live ⟺ machinery video live),
+   (c) drives the machinery's real controls on the user's taps —
+   including its Front/Back toggles (the flip button) and its flash
+   toggles (the flashlight button) — and (d) routes by the
+   machinery's REAL device state: a device whose machinery already
+   holds a wallet gets the entry flow (with its encoder re-scan
+   route), never a registration drive against a wallet-state engine.
    ===================================================================== */
 (function () {
   'use strict';
@@ -374,11 +400,6 @@
   }
   function feedTick() {
     if (feedBinding) tickBinding();
-    // the top-frame camera (acquired on the user's own tap) is
-    // presented directly whenever a camera screen is up and switched
-    // on but the machinery source is not (yet) the live presentation
-    presentTopCam('consumer');
-    presentTopCam('merchant');
     reconcileSteady();
   }
   /* While the real feed is live on a camera screen, the steady line
@@ -429,10 +450,7 @@
       if (!host.srcBadSince) host.srcBadSince = Date.now();
       if (Date.now() - host.srcBadSince > 2500) {
         host.srcBadSince = 0;
-        // while the top-frame camera is live on this host, a dead
-        // machinery source must not blink it out — presentTopCam
-        // (same tick) owns the presentation then
-        if (host.mode !== 'top') clearFeedPresentation(host);
+        clearFeedPresentation(host);
       }
       return;
     }
@@ -453,6 +471,7 @@
       }
     }
     if (v.readyState >= 2 && v.videoWidth > 0) {
+      if (!host.live && typeof reflectFlashSoon === 'function') reflectFlashSoon(feedBinding.host);
       host.live = true;
       host.noFramesSince = 0;
       host.screenEl.classList.add('real-feed');
@@ -542,163 +561,140 @@
   }
 
   /* =====================================================================
-     TOP-FRAME CAMERA (fix round, 2026-12-05)
-     Diagnosis (rig/strict-diag.mjs, real permission behaviour): the
-     only camera acquisition in the system lived inside the hidden
-     machinery iframe, fired by synthetic clicks with no user
-     activation. With the permission already granted it worked; on a
-     real browser whose prompt still had to be answered, the iframe's
-     request died (NotAllowedError) and the user was left watching the
-     preview's simulated camera. The camera is now acquired HERE, in
-     the top document, on the user's own real taps (the camera switch,
-     the Scan button, the scan-start button). The machinery's
-     getUserMedia is wrapped (installMachineryCameraBridge): a
-     video-only request is answered with a CLONE of the top stream —
-     the real pipeline runs on real frames, and the machinery's own
-     track-stopping lifecycle (Cam.stop, stream replacement) can
-     never kill the camera itself. Audio and mixed requests pass
-     through to the machinery's real getUserMedia untouched (the
-     Community voice recorder keeps its own real microphone path).
+     v127 — THE MACHINERY OWNS THE CAMERA
+     The machinery (engine.html) acquires its camera through its own
+     unmodified getUserMedia: its constraint ladder, capture tuning,
+     per-view Front/Back toggles, per-view flash and Cam lifecycle
+     run exactly as they do in the standalone old app — because it IS
+     the old app, running as itself. The bridge's only camera jobs:
+       1. PERMISSION PRIMER — on the user's real tap, when the
+          origin's camera permission is not yet granted, the top
+          frame acquires and immediately releases the camera once.
+          The grant is per-origin, so the machinery's own request
+          (fired from synthetic clicks inside the frame, with no
+          user activation of its own) then succeeds instead of
+          dying NotAllowedError. When the permission is already
+          granted the primer never runs — the top frame makes no
+          camera call at all.
+       2. CONTROLS — the preview's flip and flashlight buttons click
+          the machinery's OWN toggles for the active view; the
+          preview's camera switch stops the machinery's camera
+          through the machinery's own stop for that view.
+     The preview's camera surfaces present the machinery's own video
+     (the feed hosts above): feed live ⟺ machinery video live, so a
+     live picture under a "Camera not started." status is impossible
+     by construction.
      ===================================================================== */
-  var topCam = { stream: null, pending: null, error: null, facing: 'user' };
-  function topCamLive() {
-    try {
-      return !!(topCam.stream && topCam.stream.getVideoTracks().some(function (t) { return t.readyState === 'live'; }));
-    } catch (e) { return false; }
-  }
-  function gumVideo(facing) {
-    return navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: facing } },
-      audio: false
-    });
-  }
-  function acquireTopCam() {
-    if (topCamLive()) return Promise.resolve(topCam.stream);
-    if (topCam.pending) return topCam.pending;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return Promise.reject(new Error('This browser does not expose a camera (getUserMedia unavailable).'));
+  var primerState = 'unknown'; // 'unknown'|'priming'|'granted'|'denied'
+  var primerPromise = null;
+  function primeCameraPermission() {
+    if (primerPromise) return primerPromise;
+    if (primerState === 'granted' || primerState === 'denied') return Promise.resolve();
+    var begin = function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { primerState = 'granted'; return Promise.resolve(); }
+      primerState = 'priming';
+      return navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then(function (stream) {
+        // the grant is the whole job — release the device at once
+        // so the machinery's own acquisition is never contended
+        stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+        primerState = 'granted';
+      }, function () { primerState = 'denied'; });
+    };
+    if (navigator.permissions && navigator.permissions.query) {
+      primerPromise = navigator.permissions.query({ name: 'camera' }).then(function (st) {
+        if (st && st.state === 'granted') { primerState = 'granted'; return null; }
+        if (st && st.state === 'denied') { primerState = 'denied'; return null; }
+        return begin();
+      }, function () { return begin(); });
+    } else {
+      primerPromise = begin();
     }
-    topCam.error = null;
-    topCam.pending = gumVideo(topCam.facing).then(function (stream) {
-      topCam.pending = null;
-      topCam.stream = stream;
-      return stream;
-    }, function (err) {
-      topCam.pending = null;
-      topCam.error = err;
-      // a line written while this acquisition was in flight ("Starting
-      // the real camera…") must not outlive the refusal
-      setTimeout(function () {
-        if (topCamLive()) return;
-        var cs = document.getElementById('camScreen');
-        if (cs && cs.classList.contains('active')) previewSteady(honestCamLine());
-        var im = document.getElementById('imCamScreen');
-        if (im && im.classList.contains('active')) {
-          var st = document.getElementById('imCamSteady');
-          if (st) st.textContent = 'Camera blocked — allow camera access for this site, then tap Scan again.';
-        }
-      }, 60);
-      throw err;
-    });
-    return topCam.pending;
+    return primerPromise;
   }
-  function releaseTopCam() {
-    if (topCam.stream) {
-      topCam.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-      topCam.stream = null;
-    }
-    topCam.error = null;
-  }
-  function stopStreamTracks(stream) {
-    if (!stream) return;
-    try { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+  function primerSettled() {
+    if (!primerPromise) return Promise.resolve();
+    return primerPromise.then(function () {}, function () {});
   }
 
-  /* ---------- v126: front / back camera flip ----------
-     The bridge owns the top-frame camera, so the flip lives here:
-     a glass button inside each functional camera frame (consumer
-     #camScreen, merchant #imCamScreen — the showcase phone's frame
-     is presentation-only and gets no control, because a control
-     that cannot act would be a fake). The choice is the bridge's
-     preferred facing, kept on topCam for the whole session and
-     used by every later acquisition on every surface. A flip while
-     the camera is running re-acquires with the new facing and the
-     existing feed machinery follows on its own: the feed ticker
-     re-presents the new top stream, and an armed scan session's
-     camera start is re-driven so the machinery re-asks and gets a
-     clone of the new stream (its clones end with the old stream,
-     exactly as on switch-off). If the new facing cannot be had,
-     the previous camera is restored and a plain note lands on the
-     status line — the user is never left with a dead frame while
-     any camera exists. */
-  var flipBusy = false;
-  function flipNote(target) {
-    var note = (target === 'environment' ? 'Back' : 'Front') + ' camera not available on this device';
-    var cs = document.getElementById('camScreen');
-    if (cs && cs.classList.contains('active')) previewSteady(note);
-    var im = document.getElementById('imCamScreen');
-    if (im && im.classList.contains('active')) {
+  /* ---------- machinery camera state, read from its own DOM ----------
+     The machinery's toggle groups (its own per-view Front/Back and
+     Flash controls) are keyed by view; each group owns one video
+     element. recoverVideo has no group in the machinery — its view
+     carries no facing or flash toggles of its own, so bridge
+     controls stand down honestly on that surface. */
+  var VIDEO_GROUP = { palmVideo: 'enrollPalm', wScanVideo: 'walletAct', topVideo: 'topup', termVideo: 'terminal' };
+  var GROUP_VIDEO = { enrollPalm: 'palmVideo', walletAct: 'wScanVideo', topup: 'topVideo', terminal: 'termVideo' };
+  function groupForVideo(id) { return VIDEO_GROUP[id] || null; }
+  function activeMachGroup(hostName) {
+    if (hostName === 'merchant') return 'terminal';
+    if (scan && !scan.settled) return groupForVideo(scan.machVideoId);
+    if (feedBinding && feedBinding.host === 'consumer') return groupForVideo(feedBinding.srcId);
+    return null;
+  }
+  function mGroupBtn(kind, group, val) {
+    if (!MD || !group) return null;
+    var sel = kind === 'cam'
+      ? '[data-cam-toggle="' + group + '"] button[data-facing="' + val + '"]'
+      : '[data-flash-toggle="' + group + '"] button[data-flash="' + val + '"]';
+    return MD.querySelector(sel);
+  }
+  function mGroupOn(group, kind) {
+    if (!MD || !group) return null;
+    var sel = kind === 'cam'
+      ? '[data-cam-toggle="' + group + '"] button.on'
+      : '[data-flash-toggle="' + group + '"] button.on';
+    var on = MD.querySelector(sel);
+    if (!on) return null;
+    return kind === 'cam' ? on.getAttribute('data-facing') : on.getAttribute('data-flash');
+  }
+  function machFacing(group) { return mGroupOn(group, 'cam'); }
+  function machFlashPref(group) { var v = mGroupOn(group, 'flash'); return v === null ? null : v === 'on'; }
+  function machFlashNote(group) {
+    if (!MD || !group) return '';
+    var n = MD.querySelector('[data-flash-note="' + group + '"]');
+    return n ? (n.textContent || '').trim() : '';
+  }
+  function machVideoLive(videoId) {
+    var v = mEl(videoId);
+    if (!v || !v.srcObject) return false;
+    try {
+      return v.readyState >= 2 && v.videoWidth > 0 &&
+        v.srcObject.getVideoTracks().some(function (t) { return t.readyState === 'live'; });
+    } catch (e) { return false; }
+  }
+  function machTrack(videoId) {
+    var v = mEl(videoId);
+    try { return (v && v.srcObject && v.srcObject.getVideoTracks()[0]) || null; } catch (e) { return null; }
+  }
+  /* The machinery's own torch rule, read back from its state: the
+     torch is lit only when the view's flash preference is On, the
+     view's chosen camera is the back one, that camera is live, and
+     its track reports a torch. The preview's lit glow is shown only
+     when this is true — it is a reflection, never a claim. */
+  function machTorchApplied(group) {
+    if (!group || machFlashPref(group) !== true) return false;
+    if (machFacing(group) !== 'environment') return false;
+    var track = machTrack(GROUP_VIDEO[group]);
+    if (!track || track.readyState !== 'live') return false;
+    try { var caps = track.getCapabilities ? track.getCapabilities() : {}; return !!caps.torch; } catch (e) { return false; }
+  }
+  function machNote(hostName, text) {
+    if (!text) return;
+    if (hostName === 'merchant') {
       var st = document.getElementById('imCamSteady');
-      if (st) st.textContent = note;
+      if (st) st.textContent = text;
+    } else {
+      previewSteady(text);
     }
   }
-  function afterFlip() {
-    if (scan && !scan.settled && activeScreenIdx() === 3) {
-      setTimeout(function () { scanCameraArrive(); }, 80);
-    }
-  }
-  function swapTopCam(target) {
-    if (flipBusy) return;
-    flipBusy = true;
-    var prev = topCam.stream;
-    gumVideo(target).then(function (stream) {
-      topCam.stream = stream;
-      topCam.error = null;
-      if (prev && prev !== stream) stopStreamTracks(prev);
-      flipBusy = false;
-      afterFlip();
-    }, function () {
-      // the new facing would not open while the old stream held
-      // the device: release it and try once more before giving up
-      if (prev) stopStreamTracks(prev);
-      if (topCam.stream === prev) topCam.stream = null;
-      gumVideo(target).then(function (stream) {
-        topCam.stream = stream;
-        topCam.error = null;
-        flipBusy = false;
-        afterFlip();
-      }, function () {
-        // restore the camera the user already had, keep its facing
-        var back = target === 'environment' ? 'user' : 'environment';
-        topCam.facing = back;
-        flipBusy = false;
-        flipNote(target);
-        gumVideo(back).then(function (stream) {
-          topCam.stream = stream;
-          topCam.error = null;
-          afterFlip();
-        }, function (err) { topCam.error = err; });
-      });
-    });
-  }
-  function flipTopCam() {
-    topCam.facing = topCam.facing === 'environment' ? 'user' : 'environment';
-    var target = topCam.facing;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { flipNote(target); return; }
-    if (topCam.pending) {
-      topCam.pending.then(function () { if (topCam.stream) swapTopCam(target); }, function () {});
-      return;
-    }
-    if (topCam.stream) { swapTopCam(target); return; }
-    // camera not running: if a camera screen is up and switched on,
-    // start it now on the new facing; otherwise the preference is
-    // simply kept for the next start.
-    var cs = document.getElementById('camScreen');
-    var im = document.getElementById('imCamScreen');
-    var on = (cs && cs.classList.contains('active') && cs.classList.contains('cam-live')) ||
-             (im && im.classList.contains('active') && im.classList.contains('cam-live'));
-    if (on) acquireTopCam().catch(function () {});
-  }
+
+  /* ---------- front / back flip — the machinery's own toggle ----------
+     The button clicks the machinery's Front/Back toggle for the
+     active view. The machinery records the choice on that view and,
+     when its camera is live, restarts it on the new camera through
+     Cam.start — its own ladder, its own mirror rule, its own flash
+     re-application. The choice is the machinery's, kept per view
+     for the session exactly as in the standalone app. */
   var FLIP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M7.2 8.1a3.4 3.4 0 0 1 5.9-1.6l1 1.2"/>' +
     '<path d="M16.8 15.9a3.4 3.4 0 0 1-5.9 1.6l-1-1.2"/>' +
@@ -707,8 +703,8 @@
     '<circle cx="12" cy="12" r="0.6" fill="currentColor"/>' +
     '</svg>';
   function installFlipButtons() {
-    ['camScreen', 'imCamScreen'].forEach(function (screenId) {
-      var screen = document.getElementById(screenId);
+    [['camScreen', 'consumer'], ['imCamScreen', 'merchant']].forEach(function (pair) {
+      var screen = document.getElementById(pair[0]);
       if (!screen) return;
       var frameEl = screen.querySelector('.cam-frame');
       if (!frameEl || frameEl.querySelector('.v126-flip')) return;
@@ -719,65 +715,98 @@
       b.innerHTML = FLIP_SVG;
       b.addEventListener('click', function (e) {
         e.stopPropagation();
-        flipTopCam();
+        flipMachineryCamera(pair[1]);
       });
       frameEl.appendChild(b);
     });
   }
-  function installMachineryCameraBridge() {
-    if (!MW || !MW.navigator || !MW.navigator.mediaDevices) return;
-    var md = MW.navigator.mediaDevices;
-    if (!md.getUserMedia || md.__v122Wrapped) return;
-    var orig = md.getUserMedia.bind(md);
-    md.__v122Orig = orig;
-    md.getUserMedia = function (constraints) {
-      var wantsVideo = !!(constraints && constraints.video);
-      var wantsAudio = !!(constraints && constraints.audio);
-      if (wantsVideo && !wantsAudio) {
-        return acquireTopCam().then(function (stream) {
-          try { return stream.clone(); } catch (e) { return stream; }
-        });
-      }
-      return orig(constraints);
-    };
-    md.__v122Wrapped = true;
-  }
-  /* Present the top stream on a camera screen's feed host when the
-     machinery presentation is not already live there. This is what
-     the user sees the moment they switch the camera on: their own
-     hand, from the real camera, before and while the machinery
-     pipeline comes up on the same frames. */
-  function presentTopCam(hostName) {
-    var host = feedHosts[hostName];
-    if (!host) {
-      if (!topCamLive()) return;
-      installFeedStyle();
-      host = ensureFeedHost(hostName);
-      if (!host) return;
-    }
-    if (host.mode && host.mode !== 'top' && host.live) return; // machinery owns it
-    var active = host.screenEl.classList.contains('active');
-    var switchedOn = host.screenEl.classList.contains('cam-live');
-    if (!active || !switchedOn || !topCamLive()) {
-      if (host.mode === 'top') clearFeedPresentation(host);
+  function flipMachineryCamera(hostName) {
+    var group = activeMachGroup(hostName);
+    if (!group) {
+      machNote(hostName, 'This view runs on the camera the scanner chose — it has no front/back switch of its own.');
       return;
     }
-    var v = host.video;
-    if (v.srcObject !== topCam.stream) {
-      try { v.srcObject = topCam.stream; } catch (e) { return; }
-      var p = v.play(); if (p && p.catch) p.catch(function () {});
+    var target = machFacing(group) === 'environment' ? 'user' : 'environment';
+    var btn = mGroupBtn('cam', group, target);
+    if (!btn) {
+      machNote(hostName, 'This view has no front/back switch.');
+      return;
     }
-    if (v.readyState >= 2 && v.videoWidth > 0) {
-      host.mode = 'top';
-      host.live = true;
-      host.screenEl.classList.add('real-feed');
-      host.screenEl.classList.remove('real-overlay');
+    btn.click();
+    setTimeout(function () { reflectFlash(hostName, group); }, 900);
+  }
+
+  /* ---------- flashlight — the machinery's own flash toggle ----------
+     The preview's flash buttons no longer toggle a CSS glow: they
+     click the machinery's flash toggle for the active view. The
+     machinery applies the torch constraint to its OWN live track
+     (B.applyTorchToTrack) under its own rules — alight only on the
+     back camera, honestly disabled with a note when the camera has
+     no torch — and the bridge mirrors the outcome back: the
+     button's pressed state is the machinery's preference, the lit
+     glow appears only while the torch is actually applied, and the
+     machinery's own note (e.g. why the torch cannot light here) is
+     carried onto the preview's status line verbatim. */
+  function reflectFlash(hostName, group) {
+    if (group === undefined) group = activeMachGroup(hostName);
+    var btn = document.getElementById(hostName === 'merchant' ? 'imFlashBtn' : 'flashBtn');
+    var screen = document.getElementById(hostName === 'merchant' ? 'imCamScreen' : 'camScreen');
+    if (btn) btn.setAttribute('aria-pressed', group && machFlashPref(group) ? 'true' : 'false');
+    if (screen) screen.classList.toggle('lit', !!machTorchApplied(group));
+  }
+  function reflectFlashSoon(hostName) { setTimeout(function () { reflectFlash(hostName); }, 500); }
+  function driveFlashToggle(hostName) {
+    var group = activeMachGroup(hostName);
+    if (!group) {
+      machNote(hostName, 'The flashlight belongs to the scanner\u2019s own camera — this view has no flash of its own.');
+      reflectFlash(hostName, null);
+      return;
+    }
+    var btn = mGroupBtn('flash', group, machFlashPref(group) ? 'off' : 'on');
+    if (!btn) {
+      machNote(hostName, 'The flashlight is not available on this view.');
+      return;
+    }
+    btn.click();
+    setTimeout(function () {
+      reflectFlash(hostName, group);
+      var note = machFlashNote(group);
+      if (note) machNote(hostName, note);
+    }, 500);
+  }
+
+  /* ---------- camera switch-off — the machinery's own stop ----------
+     Off means the machinery's camera actually stops, through the
+     stop the machinery itself uses for that view (each session
+     config carries its own stopCamera). The bridge session stands
+     down with it; the flow stays armed, so switching back on (or
+     tapping Scan) re-arms the real session through flow.retry —
+     its open() re-enters the machinery view and startCamera starts
+     the machinery's camera again. */
+  function stopMachineryCamera() {
+    if (scan && !scan.settled) {
+      var s = scan;
+      if (s.stopCamera) { try { s.stopCamera(); } catch (e) {} }
+      endScanSession();
+      stopDetectWatch();
+      previewScanning(false);
+      previewSteady('Camera off — nothing was scanned.');
     }
   }
+  function stopMerchantCamera() {
+    if (merchScan) settleMerchantScan('Camera off — nothing was scanned.');
+    if (mPageActive('page-terminal')) mGo('wallet');
+  }
   function honestCamLine() {
-    if (topCam.error) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
-    if (topCam.pending) return 'Starting the real camera…';
-    if (reg && reg.phase !== 'done') return 'Starting the real scanner…';
+    if (scan && !scan.settled) {
+      var blocked = false;
+      (scan.machStatusIds || []).forEach(function (id) {
+        var el = mEl(id);
+        if (el && /camera blocked/i.test(el.textContent || '')) blocked = true;
+      });
+      if (blocked) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
+      return 'Starting the real scanner…';
+    }
     return 'The camera is not live — nothing was scanned.';
   }
 
@@ -809,7 +838,8 @@
     var jobs = [
       { id: 'camSteady', host: 'consumer', caps: SIM_CAPTIONS_CONSUMER, busy: function () { return !!(scan && !scan.settled); }, line: honestCamLine },
       { id: 'imCamSteady', host: 'merchant', caps: SIM_CAPTIONS_MERCHANT, busy: function () { return !!merchScan; }, line: function () {
-        if (topCam.error) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
+        var ts = mEl('termStatus');
+        if (ts && /camera blocked/i.test(ts.textContent || '')) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
         return 'The camera is not live — nothing was scanned.';
       } }
     ];
@@ -981,15 +1011,37 @@
     scan = Object.assign({ startedAt: Date.now(), settled: false, timer: null, statusObs: null, opened: false }, cfg);
     scan._detect = startDetectWatch(scan.startedAt);
     bindFeed('consumer', cfg.machVideoId);
-    // status mirror: machinery status/msg text -> preview status line
+    // status mirror: machinery status/msg text -> preview status line.
+    // Reads the LIVE session object (scan), never the config it was
+    // built from: flows re-point the session mid-flight (the entry
+    // flow's encoder stage moves it from the wallet-scan view to the
+    // top-up view — different video, different status elements).
     var mirror = function () {
       if (!scan) return;
       var txt = '';
-      (cfg.machStatusIds || []).forEach(function (id) {
+      (scan.machStatusIds || []).forEach(function (id) {
         var el = mEl(id);
         if (!txt && el && el.textContent.trim()) txt = el.textContent.trim();
       });
-      if (txt) previewSteady(txt);
+      if (txt) {
+        // the machinery's pre-start default is definitionally stale
+        // once its own video is live — never mirror it under a feed
+        var mv0 = mEl(scan.machVideoId);
+        var live0 = false;
+        try { live0 = !!mv0 && !!mv0.srcObject && mv0.srcObject.getVideoTracks().some(function (t) { return t.readyState === 'live'; }) && mv0.readyState >= 2; } catch (e) {}
+        if (!(live0 && txt === 'Camera not started.')) { previewSteady(txt); return; }
+      }
+      // every machinery status line is empty. The machinery CLEARS
+      // its status text when its camera starts, so empty machinery
+      // text + a live machinery video means "camera on, waiting for
+      // the scan" — the preview must say so, never sit on the stale
+      // "Camera not started." the mirror copied before the start
+      // (the exact live-feed-under-a-not-started-line state the
+      // Chairman photographed in the field).
+      var mv = mEl(scan.machVideoId);
+      var live = false;
+      try { live = !!mv && !!mv.srcObject && mv.srcObject.getVideoTracks().some(function (t) { return t.readyState === 'live'; }) && mv.readyState >= 2; } catch (e) {}
+      if (live) previewSteady('Camera live — hold your palm inside the frame.');
     };
     scan.mirrorStatus = mirror;
     if (window.MutationObserver) {
@@ -1024,7 +1076,15 @@
   function scanCameraArrive() {
     if (!scan || scan.settled) return;
     bindFeed('consumer', scan.machVideoId);
-    if (scan.startCamera) scan.startCamera();
+    if (scan.startCamera) {
+      var s = scan;
+      // the machinery starts its OWN camera; if a permission primer
+      // is still in flight from the user's tap, let it land first so
+      // the machinery's own request is answered by the grant
+      primerSettled().then(function () {
+        if (scan === s && !s.settled && s.startCamera) s.startCamera();
+      });
+    }
   }
   function runScanTap() {
     if (!scan || scan.settled) return;
@@ -1082,6 +1142,16 @@
      navigation via bridgeGoTo, and the machinery session is opened
      from enrol-done so Home shows the real open wallet)
      ===================================================================== */
+  /* The machinery's own device state, read synchronously from its
+     DOM: the Biom ID of the first wallet card on its Scan to Enter
+     picker, or null when this device holds no enterable wallet.
+     This — never the preview's own notion — decides whether a
+     "registration" intent is really an entry (v127). */
+  function machineryWalletCardId() {
+    if (!MD) return null;
+    var card = MD.querySelector('[data-open-wallet]');
+    return card ? card.getAttribute('data-open-wallet') : null;
+  }
   function driveMachineryDetails() {
     if (mPageActive('page-role')) mClick('roleCustomer');
     var tries = 0;
@@ -1096,6 +1166,15 @@
         reg.phase = 'palm';
         armRegistrationScan();
         return;
+      }
+      if (mPageActive('page-wallet')) {
+        // the machinery is sitting on its wallet page (a device
+        // state the enrol drive cannot type into): enter enrolment
+        // through the machinery's OWN "Register your palm" door —
+        // the route it offers when its stored palms cannot be
+        // entered (e.g. a previous-format bank)
+        var regDoor = MD.querySelector('[data-go="enroll"]');
+        if (regDoor) regDoor.click();
       }
       if (mPageActive('page-enroll')) {
         var nameEl = mEl('enName');
@@ -1143,7 +1222,16 @@
       machVideoId: 'palmVideo',
       machStatusIds: ['palmMsg', 'palmStatus'],
       timeoutMs: 600000,
-      open: function () { return Promise.resolve(); },
+      open: function () {
+        // first entry is driven by driveMachineryDetails; a re-entry
+        // after the camera was switched off (the machinery was sent
+        // back to its wallet page, which stops its camera) navigates
+        // the machinery back to its enrol page at its current step
+        if (mPageActive('page-enroll')) return Promise.resolve();
+        mGo('enroll');
+        return mWait(function () { return mPageActive('page-enroll') ? true : null; }, 15000);
+      },
+      stopCamera: function () { mGo('wallet'); },
       startCamera: function () { mClick('palmStart'); },
       runScan: function () {
         // camera-live in the machinery = its capture button enabled
@@ -1237,6 +1325,7 @@
       machVideoId: 'wScanVideo',
       machStatusIds: ['wScanMsg', 'wScanStatus'],
       timeoutMs: 300000,
+      stopCamera: function () { mClick('wScanCancel'); },
       open: function () {
         mGo('wallet');
         return mWait(function () {
@@ -1274,7 +1363,11 @@
         // re-capture (topup page) — follow it, then re-enter.
         if (stage === 'scan' && mPageActive('page-topup')) {
           stage = 'encoder';
-          if (scan) { scan.machVideoId = 'topVideo'; bindFeed('consumer', 'topVideo'); scan.startCamera(); }
+          // the machinery's own words for this state (its
+          // ENCODER_RESCAN_MSG) become the preview's copy — the
+          // user is told this is a re-scan, not a fresh scan
+          setScanCopy('Palm re-scan needed', 'Your palm needs one quick re-scan — please scan your palm once to update it.', 'Palm Re-scan', 'Place your palm inside the frame.');
+          if (scan) { scan.machVideoId = 'topVideo'; scan.machStatusIds = ['topMsg', 'topStatus']; bindFeed('consumer', 'topVideo'); scan.startCamera(); }
           return null;
         }
         if (stage === 'encoder') {
@@ -1325,6 +1418,7 @@
       machVideoId: 'wScanVideo',
       machStatusIds: ['wScanMsg', 'wScanStatus'],
       timeoutMs: 300000,
+      stopCamera: function () { mClick('wScanCancel'); },
       startCamera: function () { if (mVisible(mEl('walletScanCard'))) mClick('wScanStart'); },
       runScan: function () {
         var waitTries = 0;
@@ -1538,6 +1632,7 @@
       machVideoId: 'topVideo',
       machStatusIds: ['topMsg', 'topStatus'],
       timeoutMs: 600000,
+      stopCamera: function () { mGo('wallet'); },
       open: function () {
         if (mPageActive('page-topup')) return Promise.resolve(); // retry on the open surface
         mGo('wallet');
@@ -1619,6 +1714,7 @@
       machVideoId: 'topVideo',
       machStatusIds: ['safetyTopMsg', 'topStatus'],
       timeoutMs: 600000,
+      stopCamera: function () { mGo('wallet'); },
       open: function () {
         return myPerson().then(function (me) {
           if (!me) {
@@ -1698,6 +1794,7 @@
       machVideoId: 'recoverVideo',
       machStatusIds: ['recoverMsg', 'recoverStatus'],
       timeoutMs: 600000,
+      stopCamera: function () { mClick('recoverBack2Btn'); },
       open: function () {
         mGo('wallet');
         return mWait(function () { return mEl('wRecoverOpen'); }, 15000).then(function (btn) {
@@ -2715,15 +2812,39 @@
     },
     v126: function () {
       var line = function (id) { var el = document.getElementById(id); return el ? el.textContent : null; };
+      var group = activeMachGroup('consumer');
       return {
-        facing: topCam.facing,
-        topLive: topCamLive(),
+        facing: group ? machFacing(group) : null,
+        topLive: ['palmVideo', 'wScanVideo', 'topVideo', 'recoverVideo', 'termVideo'].some(machVideoLive),
         flipConsumer: !!document.querySelector('#camScreen .v126-flip'),
         flipMerchant: !!document.querySelector('#imCamScreen .v126-flip'),
         detectCam: line('detectLineCam'),
         detectDone: line('detectLineDone'),
         detectMerch: line('detectLineMerch'),
         detectNewest: activeDetect && activeDetect.newest ? { kind: activeDetect.newest.kind, result: activeDetect.newest.result, durationMs: activeDetect.newest.durationMs } : null
+      };
+    },
+    v127: function () {
+      var vids = {};
+      ['palmVideo', 'wScanVideo', 'topVideo', 'recoverVideo', 'termVideo'].forEach(function (id) {
+        var v = mEl(id);
+        var track = machTrack(id);
+        vids[id] = {
+          live: machVideoLive(id),
+          trackId: track ? track.id : null,
+          status: (mEl(id.replace('Video', 'Status')) || {}).textContent || null
+        };
+      });
+      var group = activeMachGroup('consumer');
+      return {
+        primer: primerState,
+        group: group,
+        facing: group ? machFacing(group) : null,
+        flashPref: group ? machFlashPref(group) : null,
+        flashNote: group ? machFlashNote(group) : null,
+        torchApplied: group ? machTorchApplied(group) : false,
+        videos: vids,
+        machPage: MD ? (MD.querySelector('.page.active') || {}).id || null : null
       };
     }
   };
@@ -2734,7 +2855,6 @@
       if (w && w.document && w.document.getElementById('roleCustomer') && w.TSGApp) {
         MW = w; MD = w.document;
         clearInterval(bootPoll);
-        installMachineryCameraBridge();
         document.documentElement.setAttribute('data-bridge', 'ready');
         install();
       }
@@ -2765,12 +2885,13 @@
     installCaptionGuards();
     installFlipButtons();
     if (!feedTimer) { feedTimer = setInterval(feedTick, 350); }
-    /* ----- top-frame camera gestures -----
-       The user's OWN taps start the real camera in THIS document:
-       the camera switches, the Scan buttons, and the scan-start
-       screen's camera button. Capture phase, so the acquisition is
-       issued inside the gesture itself. Switch-off releases the
-       camera for real (the machinery's clones end with it). */
+    /* ----- camera gestures (v127) -----
+       The user's OWN taps prime the origin's camera permission in
+       THIS document (capture phase, inside the gesture itself) when
+       it is not yet granted; the machinery's own request then
+       succeeds from its own controls. Switch-off stops the
+       machinery's camera through its own stop; switch-on re-drives
+       (or re-arms) the machinery's camera start. */
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (!t || !t.closest) return;
@@ -2781,13 +2902,30 @@
         t.closest('#safetyEnrolBtn') || t.closest('#recoveryStartBtn') ||
         t.closest('#strengthenBtn') || t.closest('#profileStrengthen') ||
         (gotoCam && gotoCam.closest && gotoCam.closest('[data-screen="2"]'));
-      if (startsCam) acquireTopCam().catch(function () {});
-      if (onBtn && t.closest && t.closest('#camScreen') && scan && !scan.settled) {
-        // machinery holds a clone of a released stream: re-drive its
-        // camera start so it re-asks and gets a clone of the new one
-        setTimeout(function () { scanCameraArrive(); }, 80);
+      if (startsCam) primeCameraPermission();
+      if (onBtn && t.closest && t.closest('#camScreen')) {
+        if (scan && !scan.settled) {
+          setTimeout(function () { scanCameraArrive(); }, 80);
+        } else if (flow) {
+          // the camera was stopped through the machinery's own stop:
+          // re-arm the real session (its open() re-enters the view)
+          var f = flow;
+          setTimeout(function () { if (!scan) f.retry(); }, 80);
+        }
       }
-      if (offBtn) releaseTopCam();
+      if (offBtn) {
+        if (t.closest('[data-imcam="off"]')) stopMerchantCamera();
+        else stopMachineryCamera();
+      }
+      // v127: the preview's flashlight buttons drive the machinery's
+      // own flash toggles — the preview's simulated glow never runs
+      var flashBtnHit = t.closest('#flashBtn');
+      var imFlashBtnHit = t.closest('#imFlashBtn');
+      if (flashBtnHit || imFlashBtnHit) {
+        e.stopPropagation();
+        e.preventDefault();
+        driveFlashToggle(imFlashBtnHit ? 'merchant' : 'consumer');
+      }
     }, true);
     // bridge-owned element styles (cancel button + community note)
     var st = document.createElement('style');
@@ -2821,6 +2959,19 @@
       if (!mobileEl || !previewMobileValid(mobileEl.value)) return;
       if (!consentEl || !consentEl.checked) return;
       if (errEl && errEl.classList.contains('show')) return;
+      // v127: route by the MACHINERY's real device state. If this
+      // device already holds an enterable wallet, the machinery is
+      // in its entry world (picker / re-scan route) and a
+      // registration drive against it can only stall — the honest
+      // flow for this tap is ENTRY into that wallet, exactly as the
+      // machinery itself offers it. The preview's own handler still
+      // navigates to the scan-start screen; the entry session owns
+      // it from here with its own copy.
+      var existingCard = machineryWalletCardId();
+      if (existingCard) {
+        startEntry(existingCard);
+        return;
+      }
       reg = { name: v, mobile: mobileEl.value.trim(), phase: 'details' };
       safetyActed = false;
       // the flow owns the camera screens from THIS moment — not only
@@ -2839,7 +2990,7 @@
         // ALWAYS intercepted: the preview's simulated scan must never
         // run, whether or not a real session is armed yet.
         e.stopPropagation(); e.preventDefault();
-        acquireTopCam().catch(function () {});
+        primeCameraPermission();
         if (scan && !scan.settled) { runScanTap(); }
         else if (flow) {
           // a wired flow owns this screen even between scan sessions
@@ -2895,15 +3046,20 @@
         return;
       }
       if (closest('#roleConsumer')) {
-        // returning user? any palm profile on this device (the
-        // synchronous cache) means entry, not registration. When the
-        // cache is empty the preview's own handler navigates to the
+        // returning user? The machinery's own picker is the
+        // synchronous truth (its DOM is settled long before a user
+        // tap): a wallet card there means entry, not registration.
+        // The people cache is the fallback signal. When neither
+        // fires, the preview's own handler navigates to the
         // registration screen untouched.
+        var cardId = machineryWalletCardId();
         var withId = peopleCache.filter(function (p) { return p && p.id; });
-        if (withId.length) {
+        var targetId = cardId || (withId.length
+          ? ((lastReal && lastReal.biomId && withId.find(function (p) { return p.id === lastReal.biomId; })) || withId[0]).id
+          : null);
+        if (targetId) {
           e.stopPropagation(); e.preventDefault();
-          var target = (lastReal && lastReal.biomId && withId.find(function (p) { return p.id === lastReal.biomId; })) || withId[0];
-          startEntry(target.id);
+          startEntry(targetId);
         }
         return;
       }
