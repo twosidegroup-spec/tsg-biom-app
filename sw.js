@@ -58,11 +58,11 @@
    2026-11-30 11:22). BUILD must equal app.js's BUILD_STAMP
    and build.txt; tests/v103-shell-selfupdate.test.js pins
    the three together. */
-const BUILD = 'v118';
+const BUILD = 'v122';
 /* Spelled out (not concatenated) so the full cache name stays
    greppable in this file; the v103 suite pins
    CACHE === 'tsg-biom-shell-' + BUILD. */
-const CACHE = 'tsg-biom-shell-v118';
+const CACHE = 'tsg-biom-shell-v122';
 /* v114: the dedicated scan-asset cache, in its OWN namespace —
    deliberately NOT under the 'tsg-biom-shell-' prefix, so the
    app.js shell self-update probe (which deletes shell-prefixed
@@ -72,7 +72,7 @@ const CACHE = 'tsg-biom-shell-v118';
    to BUILD by construction, so when the coordinator stamps a
    new BUILD this name moves with it and activate (below)
    deletes the orphaned previous asset cache. */
-const ASSET_CACHE = 'tsg-biom-assets-v118';
+const ASSET_CACHE = 'tsg-biom-assets-v122';
 /* v75 (flash fix): the network leg of network-first is TIMED.
    v71–v74 raced nothing: on a stalled connection (a phone on a
    weak signal at the moment of opening) the fetch could hang
@@ -86,6 +86,8 @@ const SHELL_NET_TIMEOUT_MS = 3500;
 const SHELL = [
   './',
   './index.html',
+  './machinery.html',
+  './realwire.js',
   './styles.css',
   './app.js',
   './biometrics.js',
