@@ -228,14 +228,14 @@
   var MERCHANT_SCREENS = [15, 16];
   var lastActivated = {}; // screenIdx -> activation stamp (monotonic)
   var stampCounter = 0;
-  function stampActivation(idx) { lastActivated[idx] = ++stampCounter; }
+  function stampActivation(idx) { if (idx === idx) lastActivated[idx] = ++stampCounter; }
   function screenEl(idx) { return document.querySelector('[data-screen="' + idx + '"]'); }
   function activeScreenIdx() {
-    var el = document.querySelector('.screen.active');
+    var el = document.querySelector('.screen[data-screen].active');
     return el ? parseInt(el.getAttribute('data-screen'), 10) : -1;
   }
   function bridgeGoTo(idx) {
-    document.querySelectorAll('.screen').forEach(function (s) {
+    document.querySelectorAll('.screen[data-screen]').forEach(function (s) {
       var n = parseInt(s.getAttribute('data-screen'), 10);
       if (n === idx) { s.classList.remove('hidden'); s.classList.add('active'); }
       else { s.classList.remove('active'); s.classList.add('hidden'); }
@@ -269,7 +269,12 @@
      at rest there is never more than one active screen. */
   function installSheriff() {
     if (!window.MutationObserver) return;
-    var screens = document.querySelectorAll('.screen');
+    // ONLY the app's own screens (numeric data-screen). The showcase's
+    // second phone carries .screen elements with NO data-screen: before
+    // this scoping, their activations stamped the NaN key (always the
+    // newest stamp), so the janitor could hide the user's real screen
+    // at rest and keep the showcase phone's camera screen instead.
+    var screens = document.querySelectorAll('.screen[data-screen]');
     var obs = new MutationObserver(function (records) {
       records.forEach(function (r) {
         if (r.target.classList && r.target.classList.contains('active')) {
@@ -349,13 +354,17 @@
   var feedHosts = {};   // 'consumer' | 'merchant' -> host
   var feedTimer = null;
   var feedBinding = null; // {host:'consumer'|'merchant', srcId:'palmVideo'|...}
-  function bindFeed(hostName, srcId) {
-    installFeedStyle();
+  function ensureFeedHost(hostName) {
     if (!feedHosts[hostName]) {
       feedHosts[hostName] = makeFeedHost(hostName === 'merchant'
         ? document.getElementById('imCamScreen')
         : document.getElementById('camScreen'));
     }
+    return feedHosts[hostName];
+  }
+  function bindFeed(hostName, srcId) {
+    installFeedStyle();
+    ensureFeedHost(hostName);
     feedBinding = { host: hostName, srcId: srcId };
     if (!feedTimer) { feedTimer = setInterval(feedTick, 350); feedTick(); }
   }
@@ -364,7 +373,47 @@
     Object.keys(feedHosts).forEach(function (k) { if (feedHosts[k]) clearFeedPresentation(feedHosts[k]); });
   }
   function feedTick() {
-    if (!feedBinding) return;
+    if (feedBinding) tickBinding();
+    // the top-frame camera (acquired on the user's own tap) is
+    // presented directly whenever a camera screen is up and switched
+    // on but the machinery source is not (yet) the live presentation
+    presentTopCam('consumer');
+    presentTopCam('merchant');
+    reconcileSteady();
+  }
+  /* While the real feed is live on a camera screen, the steady line
+     must carry the machinery's own words (or a bridge line) — never
+     a leftover simulated caption the preview's timers wrote before
+     the feed arrived. */
+  function reconcileSteady() {
+    var ch = feedHosts.consumer;
+    if (ch && ch.live) {
+      var el = document.getElementById('camSteady');
+      if (el) {
+        var txt = (el.textContent || '').trim();
+        if (txt && SIM_CAPTIONS_CONSUMER.indexOf(txt) !== -1 && txt !== bridgeSteadyText) {
+          var mt = '';
+          ['palmMsg', 'palmStatus', 'wScanMsg', 'wScanStatus', 'topMsg', 'topStatus'].forEach(function (id) {
+            var n = mEl(id);
+            if (!mt && n && n.textContent.trim()) mt = n.textContent.trim();
+          });
+          previewSteady(mt || 'Camera live — hold your palm inside the frame.');
+        }
+      }
+    }
+    var mh = feedHosts.merchant;
+    if (mh && mh.live) {
+      var el2 = document.getElementById('imCamSteady');
+      if (el2) {
+        var txt2 = (el2.textContent || '').trim();
+        if (txt2 && SIM_CAPTIONS_MERCHANT.indexOf(txt2) !== -1) {
+          var ts = mEl('termStatus');
+          el2.textContent = (ts && ts.textContent.trim()) || 'Camera live — the customer’s palm goes inside the frame.';
+        }
+      }
+    }
+  }
+  function tickBinding() {
     var host = feedHosts[feedBinding.host];
     if (!host) return;
     if (!host.screenEl.classList.contains('active')) { clearFeedPresentation(host); return; }
@@ -378,7 +427,13 @@
     var srcLive = tracksLive && pv.readyState >= 2 && pv.videoWidth > 0;
     if (!srcLive) {
       if (!host.srcBadSince) host.srcBadSince = Date.now();
-      if (Date.now() - host.srcBadSince > 2500) { host.srcBadSince = 0; clearFeedPresentation(host); }
+      if (Date.now() - host.srcBadSince > 2500) {
+        host.srcBadSince = 0;
+        // while the top-frame camera is live on this host, a dead
+        // machinery source must not blink it out — presentTopCam
+        // (same tick) owns the presentation then
+        if (host.mode !== 'top') clearFeedPresentation(host);
+      }
       return;
     }
     host.srcBadSince = 0;
@@ -487,6 +542,180 @@
   }
 
   /* =====================================================================
+     TOP-FRAME CAMERA (fix round, 2026-12-05)
+     Diagnosis (rig/strict-diag.mjs, real permission behaviour): the
+     only camera acquisition in the system lived inside the hidden
+     machinery iframe, fired by synthetic clicks with no user
+     activation. With the permission already granted it worked; on a
+     real browser whose prompt still had to be answered, the iframe's
+     request died (NotAllowedError) and the user was left watching the
+     preview's simulated camera. The camera is now acquired HERE, in
+     the top document, on the user's own real taps (the camera switch,
+     the Scan button, the scan-start button). The machinery's
+     getUserMedia is wrapped (installMachineryCameraBridge): a
+     video-only request is answered with a CLONE of the top stream —
+     the real pipeline runs on real frames, and the machinery's own
+     track-stopping lifecycle (Cam.stop, stream replacement) can
+     never kill the camera itself. Audio and mixed requests pass
+     through to the machinery's real getUserMedia untouched (the
+     Community voice recorder keeps its own real microphone path).
+     ===================================================================== */
+  var topCam = { stream: null, pending: null, error: null };
+  function topCamLive() {
+    try {
+      return !!(topCam.stream && topCam.stream.getVideoTracks().some(function (t) { return t.readyState === 'live'; }));
+    } catch (e) { return false; }
+  }
+  function acquireTopCam() {
+    if (topCamLive()) return Promise.resolve(topCam.stream);
+    if (topCam.pending) return topCam.pending;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return Promise.reject(new Error('This browser does not expose a camera (getUserMedia unavailable).'));
+    }
+    topCam.error = null;
+    topCam.pending = navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'user' } },
+      audio: false
+    }).then(function (stream) {
+      topCam.pending = null;
+      topCam.stream = stream;
+      return stream;
+    }, function (err) {
+      topCam.pending = null;
+      topCam.error = err;
+      // a line written while this acquisition was in flight ("Starting
+      // the real camera…") must not outlive the refusal
+      setTimeout(function () {
+        if (topCamLive()) return;
+        var cs = document.getElementById('camScreen');
+        if (cs && cs.classList.contains('active')) previewSteady(honestCamLine());
+        var im = document.getElementById('imCamScreen');
+        if (im && im.classList.contains('active')) {
+          var st = document.getElementById('imCamSteady');
+          if (st) st.textContent = 'Camera blocked — allow camera access for this site, then tap Scan again.';
+        }
+      }, 60);
+      throw err;
+    });
+    return topCam.pending;
+  }
+  function releaseTopCam() {
+    if (topCam.stream) {
+      topCam.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+      topCam.stream = null;
+    }
+    topCam.error = null;
+  }
+  function installMachineryCameraBridge() {
+    if (!MW || !MW.navigator || !MW.navigator.mediaDevices) return;
+    var md = MW.navigator.mediaDevices;
+    if (!md.getUserMedia || md.__v122Wrapped) return;
+    var orig = md.getUserMedia.bind(md);
+    md.__v122Orig = orig;
+    md.getUserMedia = function (constraints) {
+      var wantsVideo = !!(constraints && constraints.video);
+      var wantsAudio = !!(constraints && constraints.audio);
+      if (wantsVideo && !wantsAudio) {
+        return acquireTopCam().then(function (stream) {
+          try { return stream.clone(); } catch (e) { return stream; }
+        });
+      }
+      return orig(constraints);
+    };
+    md.__v122Wrapped = true;
+  }
+  /* Present the top stream on a camera screen's feed host when the
+     machinery presentation is not already live there. This is what
+     the user sees the moment they switch the camera on: their own
+     hand, from the real camera, before and while the machinery
+     pipeline comes up on the same frames. */
+  function presentTopCam(hostName) {
+    var host = feedHosts[hostName];
+    if (!host) {
+      if (!topCamLive()) return;
+      installFeedStyle();
+      host = ensureFeedHost(hostName);
+      if (!host) return;
+    }
+    if (host.mode && host.mode !== 'top' && host.live) return; // machinery owns it
+    var active = host.screenEl.classList.contains('active');
+    var switchedOn = host.screenEl.classList.contains('cam-live');
+    if (!active || !switchedOn || !topCamLive()) {
+      if (host.mode === 'top') clearFeedPresentation(host);
+      return;
+    }
+    var v = host.video;
+    if (v.srcObject !== topCam.stream) {
+      try { v.srcObject = topCam.stream; } catch (e) { return; }
+      var p = v.play(); if (p && p.catch) p.catch(function () {});
+    }
+    if (v.readyState >= 2 && v.videoWidth > 0) {
+      host.mode = 'top';
+      host.live = true;
+      host.screenEl.classList.add('real-feed');
+      host.screenEl.classList.remove('real-overlay');
+    }
+  }
+  function honestCamLine() {
+    if (topCam.error) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
+    if (topCam.pending) return 'Starting the real camera…';
+    if (reg && reg.phase !== 'done') return 'Starting the real scanner…';
+    return 'The camera is not live — nothing was scanned.';
+  }
+
+  /* ---------- caption guard ----------
+     The preview's simulated camera writes its own captions into the
+     steady lines on timers (850 ms after switch-on: "Palm in focus —
+     hold steady." and friends, EN + BN). Those claims are only ever
+     true of the simulation. Whenever the real feed is NOT live on
+     that screen, any sim caption that lands is replaced with the
+     honest camera state, so the demo text can never present as a
+     real scanning state. Texts the bridge itself set (recorded in
+     previewSteady / the merchant writers) and any state while real
+     frames flow are left untouched. */
+  var SIM_CAPTIONS_CONSUMER = [
+    'Palm in focus — hold steady.', 'তালু ফোকাসে এসেছে — স্থির রাখুন।',
+    'Focusing on your palm…', 'আপনার তালুতে ফোকাস করা হচ্ছে…',
+    'Hold still — reading your palm…', 'স্থির থাকুন — আপনার তালু পড়া হচ্ছে…',
+    'Keep it flat and steady.', 'তালুটা সমান ও স্থির রাখুন।'
+  ];
+  var SIM_CAPTIONS_MERCHANT = [
+    'Palm in focus — tap Scan.', 'তালু ফোকাসে এসেছে — স্ক্যানে চাপ দিন।',
+    'Focusing on the customer’s palm…', 'Focusing on the customer palm…',
+    'গ্রাহকের তালুতে ফোকাস করা হচ্ছে…',
+    'Hold still — reading the customer’s palm…', 'Hold still — reading the customer palm…',
+    'স্থির থাকুন — গ্রাহকের তালু পড়া হচ্ছে…'
+  ];
+  var bridgeSteadyText = '';
+  function installCaptionGuards() {
+    var jobs = [
+      { id: 'camSteady', host: 'consumer', caps: SIM_CAPTIONS_CONSUMER, busy: function () { return !!(scan && !scan.settled); }, line: honestCamLine },
+      { id: 'imCamSteady', host: 'merchant', caps: SIM_CAPTIONS_MERCHANT, busy: function () { return !!merchScan; }, line: function () {
+        if (topCam.error) return 'Camera blocked — allow camera access for this site, then tap Scan again.';
+        return 'The camera is not live — nothing was scanned.';
+      } }
+    ];
+    jobs.forEach(function (job) {
+      var el = document.getElementById(job.id);
+      if (!el || !window.MutationObserver) return;
+      var fixing = false;
+      var check = function () {
+        if (fixing) return;
+        var host = feedHosts[job.host];
+        if (host && host.live) return;              // real frames flow: captions are the machinery's
+        if (job.busy()) return;                      // a real scan is running this surface
+        var txt = (el.textContent || '').trim();
+        if (!txt || job.caps.indexOf(txt) === -1) return;
+        if (job.id === 'camSteady' && txt === bridgeSteadyText) return;
+        fixing = true;
+        el.textContent = job.line();
+        fixing = false;
+      };
+      new MutationObserver(check).observe(el, { childList: true, characterData: true, subtree: true });
+    });
+  }
+
+  /* =====================================================================
      SCAN SESSION FRAMEWORK
      One bridge scan session = one real machinery scan surface driven
      through the preview's camera screens. The machinery owns the
@@ -523,7 +752,7 @@
   }
   function previewSteady(text) {
     var el = document.getElementById('camSteady');
-    if (el && text) el.textContent = text;
+    if (el && text) { el.textContent = text; bridgeSteadyText = text; }
   }
 
   function startScanSession(cfg) {
@@ -2261,6 +2490,7 @@
       if (w && w.document && w.document.getElementById('roleCustomer') && w.TSGApp) {
         MW = w; MD = w.document;
         clearInterval(bootPoll);
+        installMachineryCameraBridge();
         document.documentElement.setAttribute('data-bridge', 'ready');
         install();
       }
@@ -2273,6 +2503,32 @@
   function install() {
     installSheriff();
     installFeedStyle();
+    installCaptionGuards();
+    if (!feedTimer) { feedTimer = setInterval(feedTick, 350); }
+    /* ----- top-frame camera gestures -----
+       The user's OWN taps start the real camera in THIS document:
+       the camera switches, the Scan buttons, and the scan-start
+       screen's camera button. Capture phase, so the acquisition is
+       issued inside the gesture itself. Switch-off releases the
+       camera for real (the machinery's clones end with it). */
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      var onBtn = t.closest('[data-ccam="on"]') || t.closest('[data-imcam="on"]');
+      var offBtn = t.closest('[data-ccam="off"]') || t.closest('[data-imcam="off"]');
+      var gotoCam = t.closest('[data-goto="3"]');
+      var startsCam = onBtn || t.closest('#scanBtn') || t.closest('#imScanBtn') ||
+        t.closest('#safetyEnrolBtn') || t.closest('#recoveryStartBtn') ||
+        t.closest('#strengthenBtn') || t.closest('#profileStrengthen') ||
+        (gotoCam && gotoCam.closest && gotoCam.closest('[data-screen="2"]'));
+      if (startsCam) acquireTopCam().catch(function () {});
+      if (onBtn && t.closest && t.closest('#camScreen') && scan && !scan.settled) {
+        // machinery holds a clone of a released stream: re-drive its
+        // camera start so it re-asks and gets a clone of the new one
+        setTimeout(function () { scanCameraArrive(); }, 80);
+      }
+      if (offBtn) releaseTopCam();
+    }, true);
     // bridge-owned element styles (cancel button + community note)
     var st = document.createElement('style');
     st.id = 'v122BridgeStyle';
@@ -2301,6 +2557,10 @@
       if (errEl && errEl.classList.contains('show')) return;
       reg = { name: v, mobile: mobileEl.value.trim(), phase: 'details' };
       safetyActed = false;
+      // the flow owns the camera screens from THIS moment — not only
+      // once the machinery drive reaches the palm step — so a Scan
+      // tap during the drive can never fall through to the simulation
+      flow = { kind: 'register', retry: function () { if (reg && reg.phase === 'palm' && !scan) armRegistrationScan(); } };
       driveMachineryDetails();
     });
 
@@ -2310,15 +2570,24 @@
       var t = e.target;
       var closest = function (sel) { return t && t.closest ? t.closest(sel) : null; };
       if (closest('#scanBtn')) {
-        if (scan && !scan.settled) { e.stopPropagation(); e.preventDefault(); runScanTap(); }
+        // ALWAYS intercepted: the preview's simulated scan must never
+        // run, whether or not a real session is armed yet.
+        e.stopPropagation(); e.preventDefault();
+        acquireTopCam().catch(function () {});
+        if (scan && !scan.settled) { runScanTap(); }
         else if (flow) {
           // a wired flow owns this screen even between scan sessions
-          // (after a real failure): re-arm the real session, never
-          // let the preview's simulated scan run
-          e.stopPropagation(); e.preventDefault();
+          // (after a real failure, or while the machinery drive is
+          // still arming): re-arm the real session, never the sim
           var f = flow;
           f.retry();
-          setTimeout(function () { if (scan && !scan.settled) runScanTap(); }, 700);
+          if (scan && !scan.settled) {
+            setTimeout(function () { if (scan && !scan.settled) runScanTap(); }, 700);
+          } else {
+            previewSteady('Starting the real scanner…');
+          }
+        } else {
+          previewSteady(honestCamLine());
         }
         return;
       }
@@ -2563,7 +2832,7 @@
 
     /* ----- screen activation mirrors ----- */
     var wasActive = {};
-    document.querySelectorAll('.screen').forEach(function (s) {
+    document.querySelectorAll('.screen[data-screen]').forEach(function (s) {
       var idx = parseInt(s.getAttribute('data-screen'), 10);
       wasActive[idx] = s.classList.contains('active');
       new MutationObserver(function () {
