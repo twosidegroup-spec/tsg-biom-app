@@ -560,11 +560,17 @@
      through to the machinery's real getUserMedia untouched (the
      Community voice recorder keeps its own real microphone path).
      ===================================================================== */
-  var topCam = { stream: null, pending: null, error: null };
+  var topCam = { stream: null, pending: null, error: null, facing: 'user' };
   function topCamLive() {
     try {
       return !!(topCam.stream && topCam.stream.getVideoTracks().some(function (t) { return t.readyState === 'live'; }));
     } catch (e) { return false; }
+  }
+  function gumVideo(facing) {
+    return navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: facing } },
+      audio: false
+    });
   }
   function acquireTopCam() {
     if (topCamLive()) return Promise.resolve(topCam.stream);
@@ -573,10 +579,7 @@
       return Promise.reject(new Error('This browser does not expose a camera (getUserMedia unavailable).'));
     }
     topCam.error = null;
-    topCam.pending = navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'user' } },
-      audio: false
-    }).then(function (stream) {
+    topCam.pending = gumVideo(topCam.facing).then(function (stream) {
       topCam.pending = null;
       topCam.stream = stream;
       return stream;
@@ -605,6 +608,121 @@
       topCam.stream = null;
     }
     topCam.error = null;
+  }
+  function stopStreamTracks(stream) {
+    if (!stream) return;
+    try { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+  }
+
+  /* ---------- v126: front / back camera flip ----------
+     The bridge owns the top-frame camera, so the flip lives here:
+     a glass button inside each functional camera frame (consumer
+     #camScreen, merchant #imCamScreen — the showcase phone's frame
+     is presentation-only and gets no control, because a control
+     that cannot act would be a fake). The choice is the bridge's
+     preferred facing, kept on topCam for the whole session and
+     used by every later acquisition on every surface. A flip while
+     the camera is running re-acquires with the new facing and the
+     existing feed machinery follows on its own: the feed ticker
+     re-presents the new top stream, and an armed scan session's
+     camera start is re-driven so the machinery re-asks and gets a
+     clone of the new stream (its clones end with the old stream,
+     exactly as on switch-off). If the new facing cannot be had,
+     the previous camera is restored and a plain note lands on the
+     status line — the user is never left with a dead frame while
+     any camera exists. */
+  var flipBusy = false;
+  function flipNote(target) {
+    var note = (target === 'environment' ? 'Back' : 'Front') + ' camera not available on this device';
+    var cs = document.getElementById('camScreen');
+    if (cs && cs.classList.contains('active')) previewSteady(note);
+    var im = document.getElementById('imCamScreen');
+    if (im && im.classList.contains('active')) {
+      var st = document.getElementById('imCamSteady');
+      if (st) st.textContent = note;
+    }
+  }
+  function afterFlip() {
+    if (scan && !scan.settled && activeScreenIdx() === 3) {
+      setTimeout(function () { scanCameraArrive(); }, 80);
+    }
+  }
+  function swapTopCam(target) {
+    if (flipBusy) return;
+    flipBusy = true;
+    var prev = topCam.stream;
+    gumVideo(target).then(function (stream) {
+      topCam.stream = stream;
+      topCam.error = null;
+      if (prev && prev !== stream) stopStreamTracks(prev);
+      flipBusy = false;
+      afterFlip();
+    }, function () {
+      // the new facing would not open while the old stream held
+      // the device: release it and try once more before giving up
+      if (prev) stopStreamTracks(prev);
+      if (topCam.stream === prev) topCam.stream = null;
+      gumVideo(target).then(function (stream) {
+        topCam.stream = stream;
+        topCam.error = null;
+        flipBusy = false;
+        afterFlip();
+      }, function () {
+        // restore the camera the user already had, keep its facing
+        var back = target === 'environment' ? 'user' : 'environment';
+        topCam.facing = back;
+        flipBusy = false;
+        flipNote(target);
+        gumVideo(back).then(function (stream) {
+          topCam.stream = stream;
+          topCam.error = null;
+          afterFlip();
+        }, function (err) { topCam.error = err; });
+      });
+    });
+  }
+  function flipTopCam() {
+    topCam.facing = topCam.facing === 'environment' ? 'user' : 'environment';
+    var target = topCam.facing;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { flipNote(target); return; }
+    if (topCam.pending) {
+      topCam.pending.then(function () { if (topCam.stream) swapTopCam(target); }, function () {});
+      return;
+    }
+    if (topCam.stream) { swapTopCam(target); return; }
+    // camera not running: if a camera screen is up and switched on,
+    // start it now on the new facing; otherwise the preference is
+    // simply kept for the next start.
+    var cs = document.getElementById('camScreen');
+    var im = document.getElementById('imCamScreen');
+    var on = (cs && cs.classList.contains('active') && cs.classList.contains('cam-live')) ||
+             (im && im.classList.contains('active') && im.classList.contains('cam-live'));
+    if (on) acquireTopCam().catch(function () {});
+  }
+  var FLIP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M7.2 8.1a3.4 3.4 0 0 1 5.9-1.6l1 1.2"/>' +
+    '<path d="M16.8 15.9a3.4 3.4 0 0 1-5.9 1.6l-1-1.2"/>' +
+    '<path d="M14.6 3.9v3.8h-3.8"/>' +
+    '<path d="M9.4 20.1v-3.8h3.8"/>' +
+    '<circle cx="12" cy="12" r="0.6" fill="currentColor"/>' +
+    '</svg>';
+  function installFlipButtons() {
+    ['camScreen', 'imCamScreen'].forEach(function (screenId) {
+      var screen = document.getElementById(screenId);
+      if (!screen) return;
+      var frameEl = screen.querySelector('.cam-frame');
+      if (!frameEl || frameEl.querySelector('.v126-flip')) return;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'v126-flip';
+      b.setAttribute('aria-label', 'Switch between the front and back camera');
+      b.innerHTML = FLIP_SVG;
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        flipTopCam();
+      });
+      frameEl.appendChild(b);
+    });
   }
   function installMachineryCameraBridge() {
     if (!MW || !MW.navigator || !MW.navigator.mediaDevices) return;
@@ -716,6 +834,109 @@
   }
 
   /* =====================================================================
+     v126 — DETECTION TIME
+     When a scan completes, the machinery notes a scan record
+     carrying its OWN measured durationMs (the sync outbox in the
+     shared IndexedDB, meta store key 'syncOutbox'; refused scans
+     are recorded too). The bridge watches the outbox for the length
+     of each scan session: a record is this session's when its id
+     was not in the outbox at session start or its ts falls inside
+     the session. On settle (success OR refusal) the newest such
+     record's durationMs is rendered as one added line — "Detected
+     in X.XX s" — in the Done view and under the mirrored status
+     line on the camera screens. The machinery's verdict text is
+     never touched. If no record exists for a completion (a
+     capture-stage failure the machinery stores nothing for, a
+     timeout, a blocked camera), NO line is shown: a duration is
+     never invented or estimated. The flush can carry a record out
+     of the outbox quickly, so the watch polls tightly from session
+     start and keeps a short grace window after settle; a record
+     that still slips past degrades to no line, never a wrong one.
+     ===================================================================== */
+  function outboxScanRecords() {
+    return idbAll('meta').then(function (rows) {
+      var items = [];
+      rows.forEach(function (r) { if (r && r.key === 'syncOutbox' && Array.isArray(r.value)) items = r.value; });
+      var recs = [];
+      items.forEach(function (it) {
+        if (it && it.type === 'scan' && it.record && typeof it.record.durationMs === 'number' &&
+            isFinite(it.record.durationMs) && it.record.durationMs >= 0) recs.push(it.record);
+      });
+      return recs;
+    }).catch(function () { return []; });
+  }
+  var activeDetect = null;
+  function pollDetect(tr) {
+    if (tr.stopped) return;
+    outboxScanRecords().then(function (recs) {
+      if (tr.stopped) return;
+      if (!tr.knownIds) {
+        tr.knownIds = {};
+        recs.forEach(function (r) { if (r && r.id) tr.knownIds[r.id] = 1; });
+      }
+      recs.forEach(function (r) {
+        var isNew = (r.id && !tr.knownIds[r.id]) || (typeof r.ts === 'number' && r.ts >= tr.since);
+        if (isNew && (!tr.newest || (r.ts || 0) >= (tr.newest.ts || 0))) tr.newest = r;
+      });
+      if (tr.settled && tr.newest && !tr.rendered) renderDetectFor(tr);
+      if (tr.settled && Date.now() > tr.settleDeadline) stopDetectWatch(tr);
+    });
+  }
+  function startDetectWatch(since) {
+    stopDetectWatch();
+    clearDetectLines();
+    var tr = { since: since, knownIds: null, newest: null, settled: false, rendered: false, stopped: false, settleDeadline: 0, timer: null };
+    activeDetect = tr;
+    tr.timer = setInterval(function () { pollDetect(tr); }, 150);
+    pollDetect(tr);
+    return tr;
+  }
+  function stopDetectWatch(tr) {
+    var t = tr || activeDetect;
+    if (!t) return;
+    t.stopped = true;
+    if (t.timer) clearInterval(t.timer);
+    if (activeDetect === t) activeDetect = null;
+  }
+  function settleDetectWatch(tr) {
+    if (!tr || tr.stopped) return;
+    tr.settled = true;
+    tr.settleDeadline = Date.now() + 5000;
+    if (tr.newest && !tr.rendered) renderDetectFor(tr);
+    else pollDetect(tr);
+  }
+  function renderDetectFor(tr) {
+    tr.rendered = true;
+    renderDetectLine(tr.newest.durationMs);
+    stopDetectWatch(tr);
+  }
+  function detectLineAfter(anchorId, lineId) {
+    var line = document.getElementById(lineId);
+    if (line) return line;
+    var anchor = document.getElementById(anchorId);
+    if (!anchor || !anchor.parentNode) return null;
+    line = document.createElement('p');
+    line.id = lineId;
+    line.className = 'v126-detect';
+    line.style.display = 'none';
+    anchor.parentNode.insertBefore(line, anchor.nextSibling);
+    return line;
+  }
+  function renderDetectLine(durationMs) {
+    var txt = 'Detected in ' + (durationMs / 1000).toFixed(2) + ' s';
+    [['camSteady', 'detectLineCam'], ['doneMsg', 'detectLineDone'], ['imCamSteady', 'detectLineMerch']].forEach(function (pair) {
+      var line = detectLineAfter(pair[0], pair[1]);
+      if (line) { line.textContent = txt; line.style.display = ''; }
+    });
+  }
+  function clearDetectLines() {
+    ['detectLineCam', 'detectLineDone', 'detectLineMerch'].forEach(function (id) {
+      var line = document.getElementById(id);
+      if (line) { line.textContent = ''; line.style.display = 'none'; }
+    });
+  }
+
+  /* =====================================================================
      SCAN SESSION FRAMEWORK
      One bridge scan session = one real machinery scan surface driven
      through the preview's camera screens. The machinery owns the
@@ -758,6 +979,7 @@
   function startScanSession(cfg) {
     endScanSession();
     scan = Object.assign({ startedAt: Date.now(), settled: false, timer: null, statusObs: null, opened: false }, cfg);
+    scan._detect = startDetectWatch(scan.startedAt);
     bindFeed('consumer', cfg.machVideoId);
     // status mirror: machinery status/msg text -> preview status line
     var mirror = function () {
@@ -822,6 +1044,7 @@
     flow = null;
     endScanSession();
     previewScanning(false);
+    settleDetectWatch(s._detect);
     if (s.onSuccess) s.onSuccess(data);
   }
   function settleScanFail(text) {
@@ -831,6 +1054,7 @@
     endScanSession();
     previewScanning(false);
     previewSteady(text);
+    settleDetectWatch(s._detect);
     if (s.onFail) s.onFail(text);
   }
   function endScanSession() {
@@ -957,7 +1181,7 @@
         }
         var msg = mEl('palmMsg');
         var msgTxt = msg ? msg.textContent.trim() : '';
-        if (msgTxt && /failed|no usable|denied|not completed/i.test(msgTxt) && !/enrolled/i.test(msgTxt)) {
+        if (msgTxt && /failed|no usable|denied|not completed|too dark|too blurred|no sharp/i.test(msgTxt) && !/enrolled/i.test(msgTxt)) {
           return { done: true, ok: false, text: msgTxt };
         }
         var done = mEl('enroll-done');
@@ -1077,7 +1301,7 @@
           var st = mEl('wScanStatus');
           var txt2 = (msg && msg.textContent.trim()) || (st && st.textContent.trim()) || '';
           var run = mEl('wScanRun');
-          if (txt2 && /not verified|denied|did not match|blocked/i.test(txt2) && run && !run.disabled) {
+          if (txt2 && /not verified|denied|did not match|blocked|too dark|too blurred|no usable/i.test(txt2) && run && !run.disabled) {
             return { done: true, ok: false, text: txt2 };
           }
         }
@@ -1169,7 +1393,7 @@
             var msg = mEl('wAddMsg');
             var scanMsg = mEl('wScanMsg');
             var txt = (scanMsg && scanMsg.textContent.trim()) || (msg && msg.textContent.trim()) || '';
-            if (txt && /blocked|refused|limit|not verified|denied/i.test(txt)) {
+            if (txt && /blocked|refused|limit|not verified|denied|too dark|too blurred/i.test(txt)) {
               if (stableRefusal(txt)) {
                 return { done: true, ok: false, text: txt };
               }
@@ -1265,7 +1489,7 @@
           var txt = msg ? msg.textContent.trim() : '';
           var scanMsg = mEl('wScanMsg');
           var stxt = scanMsg ? scanMsg.textContent.trim() : '';
-          var refusal = /limit|blocked|refused|not enough|insufficient/i.test(txt) ? txt : (/not verified|denied/i.test(stxt) ? stxt : '');
+          var refusal = /limit|blocked|refused|not enough|insufficient|too dark|too blurred/i.test(txt) ? txt : (/not verified|denied/i.test(stxt) ? stxt : '');
           if (refusal && stableRefusal(refusal)) {
             return { done: true, ok: false, text: refusal };
           }
@@ -1346,7 +1570,7 @@
         }
         var tm = mEl('topMsg');
         var txt = tm ? tm.textContent.trim() : '';
-        if (txt && /different palm|refused/i.test(txt)) {
+        if (txt && /different palm|refused|too dark|too blurred/i.test(txt)) {
           return { done: true, ok: false, text: txt };
         }
         return null;
@@ -2015,7 +2239,7 @@
     mSetVal('termAmount', String(amount));
     var resultEl = mEl('termResult');
     var beforeHtml = resultEl ? resultEl.innerHTML : '';
-    merchScan = { amount: amount, settled: false };
+    merchScan = { amount: amount, settled: false, _detect: startDetectWatch(Date.now()) };
     var tries = 0;
     var armIv = setInterval(function () {
       tries++;
@@ -2070,6 +2294,11 @@
           settleMerchantScan(text.slice(0, 160));
           return;
         }
+        if (/too dark to judge|too blurred to judge/i.test(text)) {
+          clearInterval(iv);
+          settleMerchantScan(text.slice(0, 160));
+          return;
+        }
       }
       if (Date.now() - t0 > 300000) {
         clearInterval(iv);
@@ -2084,8 +2313,10 @@
     if (screen) screen.classList.remove('scanning');
     if (btn) btn.textContent = 'Scan';
     if (steady && text) steady.textContent = text;
+    var tr = merchScan ? merchScan._detect : null;
     if (merchScan) merchScan.settled = true;
     merchScan = null;
+    settleDetectWatch(tr);
   }
   function settleMerchantSuccess() {
     var amt = merchScan ? merchScan.amount : 0;
@@ -2481,6 +2712,19 @@
         enrolled: c ? c.getAttribute('data-enrolled') : null,
         state: (document.getElementById('safetyHandState') || {}).textContent || null
       };
+    },
+    v126: function () {
+      var line = function (id) { var el = document.getElementById(id); return el ? el.textContent : null; };
+      return {
+        facing: topCam.facing,
+        topLive: topCamLive(),
+        flipConsumer: !!document.querySelector('#camScreen .v126-flip'),
+        flipMerchant: !!document.querySelector('#imCamScreen .v126-flip'),
+        detectCam: line('detectLineCam'),
+        detectDone: line('detectLineDone'),
+        detectMerch: line('detectLineMerch'),
+        detectNewest: activeDetect && activeDetect.newest ? { kind: activeDetect.newest.kind, result: activeDetect.newest.result, durationMs: activeDetect.newest.durationMs } : null
+      };
     }
   };
 
@@ -2519,6 +2763,7 @@
     installSheriff();
     installFeedStyle();
     installCaptionGuards();
+    installFlipButtons();
     if (!feedTimer) { feedTimer = setInterval(feedTick, 350); }
     /* ----- top-frame camera gestures -----
        The user's OWN taps start the real camera in THIS document:
@@ -2556,7 +2801,13 @@
       '.v122-link-actions{display:flex;gap:8px;margin-top:8px}' +
       '.v122-link-actions .btn-primary,.v122-link-actions .btn-ghost{flex:1;height:42px}' +
       '.v122-link-msg{margin-top:8px;font-size:13px;font-weight:600;color:#10384f;min-height:16px}' +
-      '.v122-link-msg.err{color:#d70015}';
+      '.v122-link-msg.err{color:#d70015}' +
+      '.v126-flip{position:absolute;top:10px;right:10px;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.65);background:rgba(255,255,255,.30);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);box-shadow:0 2px 10px rgba(11,26,38,.28),inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 rgba(255,255,255,.25);color:#10384f;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:6;padding:0}' +
+      '.v126-flip:active{transform:scale(.93)}' +
+      '.v126-flip svg{width:21px;height:21px;display:block}' +
+      '.v126-detect{margin:6px 0 0;text-align:center;font-size:13px;font-weight:700;letter-spacing:.01em;color:#00a651}' +
+      '#camScreen .v126-detect{color:#3ecf6f}' +
+      '.done-modal .v126-detect{margin-top:2px}';
     document.head.appendChild(st);
 
     /* ----- registration intent (slice 1, unchanged discipline) ----- */
