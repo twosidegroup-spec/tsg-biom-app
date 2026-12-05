@@ -2496,6 +2496,21 @@
       }
     } catch (e) { /* frame still loading */ }
   }, 300);
+  /* v125 frame self-check: a frame born during a bad cache moment
+     (a service worker still serving a pre-fix response for the frame
+     URL — e.g. an X-Frame-Options: DENY copy cached before the v124
+     header fix) is refused at birth and never retries on its own;
+     bootPoll would watch a dead frame until the 45 s timeout. If
+     the machinery is not reachable within 12 s, re-set the frame's
+     src ONCE so it is born again under the current state. One
+     reload only: if the second birth also fails, the machinery-
+     timeout marker below still stands and nothing loops. */
+  var frameReborn = false;
+  setTimeout(function () {
+    if (MW || frameReborn) return;
+    frameReborn = true;
+    try { frame.src = frame.src; } catch (e) {}
+  }, 12000);
   setTimeout(function () {
     if (!MW) document.documentElement.setAttribute('data-bridge', 'machinery-timeout');
   }, 45000);
